@@ -1,0 +1,137 @@
+# hiroX workspace
+
+One workspace is one engagement. It is private: `hx init` writes a `.gitignore`
+that excludes `sensitive/`, `raw/`, `dig/`, `blackboard/`, `reports/`, `hunt/`,
+and `evidence/`. If you version the workspace, version only durable notes that
+contain no target data or secrets.
+
+## Layout
+
+```
+<workspace>/
+  engagement.json
+  SCOPE.md
+  .gitignore
+  blackboard/
+    goals.json
+    constraints.jsonl
+    assets.jsonl
+    operations.jsonl
+    intents.jsonl
+    coverage.jsonl
+    findings.jsonl
+    events.jsonl
+  raw/
+    subdomains-all.txt
+    probe-hosts.txt
+    live-hosts-context.txt
+    live-hosts.txt
+    scope-hosts.txt
+    functional-sibling-hosts.tsv
+    js-urls.txt
+    js-analysis.txt
+    auth-endpoints.txt
+    operation-candidates.jsonl
+    api-contract-candidates.jsonl
+    js/
+    responses/
+    api-specs/
+    evidence/
+    browser/
+  hunt/
+    phase-00-recon.md
+    phase-01-access.md
+    phase-02-coverage.md
+    CLOSEOUT.md
+    RECON-NOTES.md
+    phase-NN-<slug>.md
+  reports/
+    REPORT-01.md
+    NA-DISPROVED/
+  dig/
+    HIGH-example-finding/
+      v1/report.md
+      v2/report.md
+      v2/evidence/
+      v2/screenshots/
+  sensitive/
+    accounts.md
+    cookies/
+  evidence/
+```
+
+## `engagement.json`
+
+```json
+{
+  "schema": "hirox/1",
+  "name": "acme",
+  "target": "acme.com",
+  "target_norm": "acme.com",
+  "display": "Acme",
+  "platform": "hackerone",
+  "handle": "researcher",
+  "mode": "bug-bounty",
+  "phase": "p00",
+  "phase_status": "in_progress",
+  "access_mode": "UNKNOWN",
+  "workspace": "D:/hunts/acme",
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-01T00:00:00Z",
+  "scope": {
+    "allow": [{"pattern": "*.acme.com", "note": "program brief"}],
+    "deny": [{"pattern": "admin.acme.com", "note": "excluded"}]
+  },
+  "limits": {"soft_deadline": null, "hard_deadline": null, "max_workers": 4}
+}
+```
+
+`access_mode` is `RICH` (two or more usable identities), `PARTIAL` (one), or
+`UNAUTH` (zero). `UNKNOWN` means `hx-access` has not run.
+
+## Phase state
+
+| Phase | Skill | Purpose | Gate |
+|---|---|---|---|
+| p00 | `hx-recon` | Lightweight unauthenticated surface map | scope + hosts + operations + handoff |
+| p01 | `hx-access` | Accounts, auth state, ACCESS MODE | valid access mode; account record if authenticated |
+| p02 | `hx-sweep` | Breadth: every eligible shape gets a class verdict | no class gap; every operation has a coverage row |
+| p03 | `hx-closeout` | Coverage audit, report lint, resource release, handoff | closeout exists; reports lint; no silent gap |
+| p04 | `hx-browser-walk` | Serial authenticated browser goal cycle | soft (CLI always passes); agent records coverage and leads |
+| p05 | `hx-critical-hunt` | Critical-impact goal cycle with workers | soft (CLI always passes); confirmed findings have reports |
+| p06 | `hx-triage` | Strict first-line triage | every report triaged; every DIG/CANDIDATE has a dig folder |
+| p07 | `hx-validate-escalate` | Prerequisite-first validation and escalation | every DIG has v2 |
+| p08 | `hx-verify-escalate` | Independent verification | no finding left `validated` |
+| p08a | `hx-pre-gate-escalation` | Read-only pre-gate pass | soft; result JSON exists |
+| p09 | `hx-triage-gate` | Final live triage gate | report lint + gate record |
+| p10 | `hx-duplicate-check` | Same-program duplicate convergence | duplicate check record |
+
+Phases are not a straight line after p03: p04 and p05 are goal cycles that can
+run repeatedly in any order. p06-p10 are a convergence pipeline for findings, not
+a second hunt.
+
+## `SCOPE.md`
+
+Human-readable mirror of `engagement.json.scope`. The JSON is authoritative for
+`hx scope check`; `SCOPE.md` is the review artifact. Replace `SCOPE.md` whenever
+the program brief changes, and update the JSON with `hx scope add`.
+
+## Naming
+
+- Phase logs: `hunt/phase-NN-<slug>.md`, one angle per file.
+- Reports: `reports/REPORT-NN.md`, next free number. Never reuse a number.
+- Dig folders: `dig/<SEVERITY>-<kebab-slug>/vN/`.
+- Evidence: `raw/evidence/<finding-or-angle>/NN-<what>.<ext>`; finding-specific
+  proof in `dig/.../vN/evidence/` and `dig/.../vN/screenshots/`.
+- Screenshots: `NN-<what>.png` with a caption that states the account, action,
+  and expected visible result.
+
+## What not to store
+
+- Passwords, cookies, API keys, OTP seeds, real-user PII, private keys.
+- Unredacted HAR files, flow captures, or proxy dumps.
+- Screenshots of other users' data without redaction.
+- Generated or reconstructed evidence of any kind.
+
+If a proof needs a secret to be reproducible, store it in `sensitive/` and
+reference it; never paste it into a report or a skill file.

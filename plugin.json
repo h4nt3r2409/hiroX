@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hirox",
+  "version": "1.0.0",
+  "description": "Phased, evidence-first bug bounty workflow for Claude Code, Codex, and Hermes Agent: recon, access, sweep, browser walk, critical hunt, triage, validation, verification, triage gate, duplicate check, plus a blackboard CLI and a hunting/payload reference library.",
+  "author": {
+    "name": "hiroX"
+  },
+  "homepage": "https://github.com/your-org/hirox",
+  "repository": "https://github.com/your-org/hirox",
+  "license": "MIT",
+  "keywords": [
+    "bug-bounty",
+    "security",
+    "pentest",
+    "triage",
+    "recon",
+    "skills",
+    "orchestrator"
+  ]
+}

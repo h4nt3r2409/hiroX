@@ -1,0 +1,31 @@
+{
+  "name": "hirox",
+  "owner": {
+    "name": "hiroX"
+  },
+  "metadata": {
+    "description": "Phased, evidence-first bug bounty workflow as agent skills for Claude Code, Codex, and Hermes Agent.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "hirox",
+      "source": "./",
+      "description": "Phased bug bounty workflow: recon, access, sweep, browser walk, critical hunt, triage, validation, verification, triage gate, duplicate check, blackboard CLI, hunting and payload references.",
+      "version": "1.0.0",
+      "author": {
+        "name": "hiroX"
+      },
+      "homepage": "https://github.com/your-org/hirox",
+      "category": "security",
+      "tags": [
+        "security",
+        "bug-bounty",
+        "pentest",
+        "recon",
+        "triage",
+        "orchestrator"
+      ]
+    }
+  ]
+}

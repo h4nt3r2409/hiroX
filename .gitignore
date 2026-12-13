@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.tmp-ws/
+.tmp-install/
+.tmp-*/
+.DS_Store
+Thumbs.db
+
+# A hiroX workspace created in this directory (private target data)
+engagement.json
+SCOPE.md
+STATE.md
+STATE.json
+blackboard/
+raw/
+hunt/
+reports/
+dig/
+sensitive/
+evidence/
