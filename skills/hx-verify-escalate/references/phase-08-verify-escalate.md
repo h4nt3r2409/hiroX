@@ -118,7 +118,17 @@ gap.
 - `report-manual.md`: update the runbook to match the working steps.
 - `ESCALATION-LOG.md`: add the P08 angles, evidence, and counterevidence.
 - `screenshots/`: re-capture anything whose steps changed.
-- Severity folder: rename if the proven severity changed.
+- Severity folder: if the proven severity changed, rename it and repoint the
+  finding in the same step:
+
+  ```bash
+  OLD=dig/<OLD-SEVERITY>-<slug>
+  NEW=dig/<NEW-SEVERITY>-<slug>
+  mv "$OLD" "$NEW"
+  hx finding update <F-ID> --severity <NEW-SEVERITY> --dig "$NEW"
+  ```
+
+  A rename without the `hx finding update` leaves a dangling `dig` path.
 
 Preserve the origin provenance from v1. Do not put internal phase/model
 attribution into the platform-facing report; keep it in the private log.

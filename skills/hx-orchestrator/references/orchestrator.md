@@ -83,7 +83,7 @@ was a real negative or a blocked test mislabeled as negative.
 | Recon done, no access mode | `hx-access` |
 | Access recorded, no closeout | `hx-sweep`, then `hx-closeout` |
 | Closeout done | `hx-browser-walk` / `hx-critical-hunt` goal cycles |
-| Unprefixed `REPORT-*.md` | `hx-triage` |
+| Untriaged reports (`hx report list --untriaged`) | `hx-triage` |
 | DIG/CANDIDATE with no v2 | `hx-validate-escalate` |
 | Validated finding | `hx-verify-escalate` |
 | Verified finding | `hx-pre-gate-escalation` (optional), `hx-triage-gate` |

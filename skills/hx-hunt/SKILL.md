@@ -52,7 +52,7 @@ Paths are relative to `references/`.
 | clickjacking | `hunting/hunt-clickjacking.md` | `hunt-csrf` |
 | open-redirect | `hunting/hunt-open-redirect.md` | `hunt-oauth`, `hunt-ssrf` |
 | host-header | `hunting/hunt-host-header.md` | `hunt-cache-poison`, `hunt-forgot-password` |
-| cache | `hunting/hunt-cache-poison.md` | `hunt-host-header`, `hunt-smuggling` |
+| cache | `hunting/hunt-cache-poison.md` | `hunt-host-header`, `hunt-http-smuggling` |
 | smuggling | `hunting/hunt-http-smuggling.md` | `hunt-cache-poison` |
 | cors | `hunting/hunt-cors.md` | `hunt-api-misconfig` |
 | xss | `hunting/hunt-xss.md` | `hunt-dom`, `hunt-html-injection` |
@@ -75,7 +75,7 @@ Paths are relative to `references/`.
 | graphql | `hunting/hunt-graphql.md` | `hunt-fintech-graphql`, `hunt-idor` |
 | grpc | `hunting/hunt-grpc.md` | `hunt-api-misconfig` |
 | websocket | `hunting/hunt-websocket.md` | `hunt-csrf` |
-| api-misconfig | `hunting/hunt-api-misconfig.md` | `hunt-mass-assignment`, `hunt-shadow-api` |
+| api-misconfig | `hunting/hunt-api-misconfig.md` | `hunt-shadow-api`, `hx-payloads` reference `patt/mass-assignment.md` |
 | mass-assignment | `hunting/hunt-api-misconfig.md` | `hunt-fintech-graphql` |
 | secret-leak | `hunting/hunt-source-leak.md` | `hunt-spa-api`, `hunt-cicd` |
 | infra | `hunting/hunt-cloud-misconfig.md` | `hunt-tls-network`, `hunt-subdomain` |
@@ -145,7 +145,7 @@ Paths are relative to `references/`.
 | Finishing an exploit | `methods/exploit-completion.md` |
 | Regression hunts | `methods/regression-hunting.md` |
 | Dispatch/taxonomy | `methods/hunt-dispatch.md` |
-| Local tool paths | `methods/bb-local-toolkit.md` |
+| External tool-path reference (upstream skill, mapping note first) | `methods/bb-local-toolkit.md` |
 
 ## Load budget
 

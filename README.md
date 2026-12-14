@@ -41,14 +41,10 @@ a plugin marketplace where supported.
 
 ### Claude Code (plugin)
 
-Publish this repository to your own GitHub account first, then:
-
 ```text
-/plugin marketplace add <your-github-user>/hirox
+/plugin marketplace add h4nt3r2409/hiroX
 /plugin install hirox@hirox
 ```
-
-Until it is published, use the copy install below.
 
 Or copy install:
 
@@ -114,6 +110,7 @@ mkdir acme && cd acme
 hx init --name acme --target acme.com --platform hackerone --handle researcher
 hx scope add --allow '*.acme.com' --note 'program brief'
 hx scope add --deny 'admin.acme.com' --note 'exclusion'
+hx scope remove --allow 'acme.com'      # drop the starter rule; syncs SCOPE.md
 hx scope check https://app.acme.com
 
 # Then ask the agent for the phase, or load the skill by name:
@@ -132,7 +129,8 @@ hx phase finish p00
 hx phase start p02
 hx op add --method GET --url 'https://api.acme.com/v1/users/123' --auth user_a
 hx coverage set --class access-control --shape '/v1/users/{id}' \
-  --identity user_a --verdict tested --evidence raw/responses/idor-a.json
+  --host api.acme.com --identity user_a --verdict tested \
+  --evidence raw/responses/idor-a.json
 hx finding add --title 'IDOR in the user API allows cross-tenant read' \
   --severity HIGH --class access-control --asset 'https://api.acme.com/v1/users/{id}'
 hx report new --finding F-001
@@ -145,11 +143,11 @@ hx finding gate F-001
 |---|---|---|---|
 | 0 | `hx-recon` | Lightweight unauthenticated surface map | scope, hosts, operations, handoff |
 | 1 | `hx-access` | Accounts and auth state; RICH / PARTIAL / UNAUTH | access mode + account record |
-| 2 | `hx-sweep` | 42-class breadth sweep over every operation shape | no class gap; every op has a row |
+| 2 | `hx-sweep` | 42-class breadth sweep over every operation surface | no class gap; every op has a terminal row |
 | 3 | `hx-closeout` | Coverage audit, report lint, resource release, handoff | closeout + report health |
 | 4 | `hx-browser-walk` | Serial authenticated browser goal cycle | browser coverage + leads |
 | 5 | `hx-critical-hunt` | Critical-impact goal cycle with 3-4 workers | confirmed findings have reports |
-| 6 | `hx-triage` | So-What test, prerequisite gate, DIG/CANDIDATE/NA/MERGED | every report triaged |
+| 6 | `hx-triage` | So-What test, prerequisite gate, DIG/CANDIDATE/NA/MERGED | `hx report list --untriaged` empty |
 | 7 | `hx-validate-escalate` | Prerequisite-first validation and escalation | every DIG has v2 |
 | 8 | `hx-verify-escalate` | Independent re-proof and escalation | no finding left validated |
 | 8a | `hx-pre-gate-escalation` | One read-only pre-gate pass | result JSON |
@@ -236,10 +234,12 @@ access.
 The prompts include a human review gate before state-changing or externally
 hosted actions; keep it unless your engagement explicitly sets a narrower rule.
 
-## Development
+## Changelog
 
-Repository URLs in the manifests and skill metadata use `your-org` as a
-placeholder. Replace them after publishing this repository to your own account.
+See [CHANGELOG.md](CHANGELOG.md) for the review remediation (scope boundaries,
+locking, multi-surface coverage, triage queue, installer).
+
+## Development
 
 ```bash
 python -m unittest discover -s tests -v

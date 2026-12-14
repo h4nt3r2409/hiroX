@@ -28,7 +28,7 @@ states the preconditions, artifacts, gate, and next step.
 
 ## Gate
 
-`hx phase finish p06` checks every unprefixed report has a triage block and every
+`hx phase finish p06` checks every report has a triage block and every
 DIG/CANDIDATE has a dig folder.
 
 ## Next

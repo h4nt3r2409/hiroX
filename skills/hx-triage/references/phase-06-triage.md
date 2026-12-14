@@ -21,18 +21,19 @@ N/A submissions.
 ```bash
 hx phase start p06
 hx finding list
-find reports -maxdepth 1 -type f -name 'REPORT-*.md' -print | sort -V
+hx report list --untriaged
 ```
 
-In the queue:
-
-- files at `reports/` root whose name starts with `REPORT-` (no prefix).
+In the queue: every report `hx report list --untriaged` prints. A report is
+triaged once it carries a `<!-- TRIAGE -->` block or its finding has a decision;
+the CLI decides, not a filename prefix. This is the authoritative queue and works
+on every OS; do not substitute an OS-specific `find`.
 
 Not in the queue (already triaged; leave untouched):
 
-- `DIG-*`, `CANDIDATE-*`, `MERGED-*`;
-- anything under `reports/NA-DISPROVED/`;
-- files inside a dig tree.
+- reports with a `<!-- TRIAGE -->` block;
+- `MERGED-*` on disk, anything under `reports/NA-DISPROVED/`, and files inside a
+  dig tree.
 
 If the queue is empty, print `0 new (already fully triaged)` and finish.
 
@@ -208,8 +209,8 @@ hx finding triage F-003 --decision NA --severity LOW \
   --reason "Hardening miss: missing CSP header, no demonstrated impact"
 
 hx finding triage F-004 --decision MERGED --severity HIGH \
-  --reason "Same root cause and fix as DIG-cross-tenant-document-read" \
-  --merged-into reports/DIG-cross-tenant-document-read.md
+  --reason "Same root cause and fix as the F-001 cross-tenant read" \
+  --merged-into reports/REPORT-01.md
 ```
 
 The block format:
@@ -247,8 +248,10 @@ test.
 
 ## 11. Idempotency
 
-A rerun touches only unprefixed `REPORT-*` files. Already-prefixed files and
-`NA-DISPROVED/` are off-limits. If the queue is empty, do not re-classify.
+A rerun processes only what `hx report list --untriaged` returns. A report with a
+`<!-- TRIAGE -->` block or a finding decision is already done; `NA-DISPROVED/`
+and files inside a dig tree are off-limits. If the queue is empty, print
+`0 new (already fully triaged)` and finish.
 
 ## 12. Finish
 

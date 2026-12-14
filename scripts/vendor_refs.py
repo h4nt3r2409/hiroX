@@ -29,9 +29,27 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-CLAUDE_BUGHUNTER = Path(
-    r"C:\Users\Admin\.claude\plugins\cache\elementalsouls\claude-bughunter\2.1.0"
-)
+def _default_bughunter_source() -> Path:
+    """Locate a Claude-BugHunter checkout without hardcoding a personal path.
+
+    Order: $CLAUDE_BUGHUNTER_DIR, then a sibling checkout, then the Claude Code
+    plugin cache under the current user's home.
+    """
+    env = os.environ.get("CLAUDE_BUGHUNTER_DIR")
+    if env:
+        return Path(env).expanduser()
+    sibling = Path(__file__).resolve().parent.parent / "Claude-BugHunter"
+    home_cache = (Path.home() / ".claude" / "plugins" / "cache" /
+                  "elementalsouls" / "claude-bughunter")
+    if home_cache.is_dir():
+        versions = sorted(home_cache.iterdir(), reverse=True)
+        for v in versions:
+            if (v / "skills").is_dir():
+                return v
+    return sibling
+
+
+CLAUDE_BUGHUNTER = _default_bughunter_source()
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 
 HUNT_SKILLS = [

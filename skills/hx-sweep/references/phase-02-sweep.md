@@ -6,8 +6,9 @@ Give every eligible operation shape a terminal verdict across the 42-class matri
 This is a coverage phase, not a bug-count phase. The goal cycles that follow chase
 depth; the sweep makes sure the map says what was tried and what died.
 
-A verdict is `tested`, `blocked`, `not_applicable`, or `partial`. "I looked at
-it" is not a verdict.
+A verdict is `tested`, `blocked`, `not_applicable`, or `partial`. `partial`
+records unfinished work; it does not close the cell, and the gate still counts
+it as untested. "I looked at it" is not a verdict.
 
 ## Boundaries
 
@@ -50,8 +51,9 @@ wastes context and does not improve coverage.
 
 For each operation in `blackboard/operations.jsonl`:
 
-1. Infer the surface (the CLI already did; verify it).
-2. Find eligible classes from the matrix.
+1. Read every surface the operation carries (the CLI inferred them; verify
+   them). A path can be `api` and `upload` at once.
+2. Find eligible classes from the matrix (any matching surface counts).
 3. For each class, choose the identity set: `unauth`, `user_a`, `user_b`, both
    (cross-account). A class/identity pair is a candidate.
 4. Check `hx coverage list --class <class>` and skip a pair that already has a

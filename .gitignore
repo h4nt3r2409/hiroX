@@ -20,3 +20,6 @@ reports/
 dig/
 sensitive/
 evidence/
+
+# Internal review notes (not part of the released pack)
+REVIEW_FEEDBACK.md

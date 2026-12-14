@@ -103,6 +103,8 @@ Verdicts:
 - `not_applicable` — the class cannot apply to this surface, with a one-line
   reason (static asset, no object reference, no HTML rendering, ...).
 - `partial` — some mechanisms were tested, others remain; note what is left.
+  `partial` records progress but does not close the cell: `coverage gaps` and the
+  phase gate still treat the shape as untested until a terminal row exists.
 
 A prior `tested` does not close a new identity, method, parameter, or mechanism.
 Record each one separately.

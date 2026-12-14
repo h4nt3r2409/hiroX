@@ -1,0 +1,105 @@
+# Changelog
+
+All notable changes to hiroX. The format follows Keep a Changelog, and versions
+use Semantic Versioning.
+
+## [Unreleased]
+
+Remediation of the review backlog in `REVIEW_FEEDBACK.md` (P0-P2). P3 is not
+applied; it needs explicit sign-off because it changes the public skill count.
+
+### Fixed
+
+#### P0 - safety, concurrency, coverage
+
+- **URL-prefix scope bypass.** A rule like `https://acme.com` no longer matches
+  `https://acme.com.evil.com`, a different scheme, a non-default port, or a path
+  outside the rule's boundary (`/app` no longer matches `/app-admin` or
+  `/app/../admin`). Matching now requires equal scheme, hostname, effective port,
+  and a normalized path boundary (`_url_matches_rule`).
+- **`hx init` target normalization.** A URL target is stored as its host, so
+  `hx scope check acme.com` passes after `hx init --target https://acme.com`.
+- **Scope drift.** `SCOPE.md` is regenerated from `engagement.json` on every
+  `scope add`, `scope remove`, and `init`.
+- **Missing `hx scope remove`.** Added; it fails with exit 4 when the rule is
+  absent. `hirox/SKILL.md` and the scope docs now use it instead of telling the
+  agent to hand-edit state.
+- **Concurrent writers.** A cross-platform `workspace_lock` guards every
+  read-modify-write command, and `save_json`/`write_jsonl` write to unique
+  temporary files before `os.replace`. Concurrent `coverage set`/`op add` no
+  longer lose rows or duplicate IDs.
+- **Exclusive intent claims.** `hx intent claim` refuses to reassign an intent
+  already claimed by a different owner (exit 4).
+- **Multi-surface operations.** Operations now carry a surface list
+  (`/v1/documents/123` is `api` + `upload`; `/v1/orders/456` is `api` +
+  `payment`; `/graphql` is `graphql` + `api`). `access-control` is eligible on
+  `api`, `admin`, `html`, `payment`, `upload`, and `graphql`, and `auth-bypass`
+  adds `payment` and `graphql`. IDOR/SQLi are no longer hidden on document,
+  order, and GraphQL endpoints.
+- **`--surface` override.** `hx op add --surface host` (comma-separated) lets an
+  agent tag `host`, `service`, `artifact`, or `redirect` explicitly, so
+  `infra`, `subdomain-takeover`, and `cloud-misconfig` are no longer permanently
+  ineligible.
+- **`partial` semantics.** `partial` remains a valid recorded verdict but no
+  longer closes a class or operation gap; the sweep gate treats it as untested.
+- **Matrix truncation.** `hx coverage matrix` renders every operation by default
+  and prints a visible count when `--limit` truncates.
+
+#### P1 - workflow consistency
+
+- **Untriaged queue.** `hx report list --untriaged` is the authoritative queue
+  (report without a triage block and finding without a decision). The router,
+  orchestrator, and P06 prompt use it instead of a filename-prefix convention the
+  CLI never implemented.
+- **Report numbering.** Numbers are never reused after `MERGED-` renames or
+  `NA-DISPROVED/` moves; the next number is the lowest unused integer across
+  `reports/` recursively.
+- **Template selection.** `hx report new` defaults to the engagement's
+  `--platform` template and supports `immunefi`.
+- **Duplicate report guard.** `hx report new --finding` refuses to create a
+  second report for a finding that already has one.
+- **Severity-folder rename.** P07 and P08 now pair the `mv` with
+  `hx finding update --severity --dig`, so a severity rename cannot leave a
+  dangling `dig` path.
+- **Report lint.** JWT detection no longer aborts the remaining redaction checks,
+  unredacted header detection accepts a leading list marker, and strict evidence
+  requires at least one local artifact path that exists (remote image links no
+  longer satisfy it).
+
+#### P2 - references, installer, portability
+
+- **HAR sanitizer.** Replaced the broken `python -` invocation with a working
+  `sanitize-har.py` that redacts sensitive headers, request/response cookies, and
+  sensitive query/form/JSON parameter names, and tells the operator to inspect
+  `postData` and `content` by hand.
+- **Broken references.** Fixed `hunt-smuggling` -> `hunt-http-smuggling`, removed
+  the nonexistent `hunt-mass-assignment`, dropped dead `references/recon-stack.md`
+  and `references/identity-fabric.md` links, cleaned upstream
+  `docs/verification/*` paths, and replaced the Burp MCP tool name with a
+  harness-agnostic instruction.
+- **Doc contradictions.** Reconciled `amass` (not run in P00) and the token-suffix
+  redaction rule (no stable suffix).
+- **Reference checker.** `tests/test_install.py` now verifies every backticked
+  markdown reference path resolves and every `hunt-*` stem exists.
+- **Installer.** Installs Claude Code `commands/` into `.claude/commands`,
+  honors `--link` for the CLI, and parses top-level frontmatter keys only
+  (nested `metadata:` no longer overwrites `name`/`description`; `>` and `|`
+  block scalars are folded).
+- **Vendoring.** `scripts/vendor_refs.py` no longer hardcodes a personal path;
+  it reads `CLAUDE_BUGHUNTER_DIR`, then a sibling checkout, then the plugin cache.
+- **Portability.** P06/P07 use `hx` listing commands instead of POSIX-only
+  `find`, and P00 states that its shell snippets assume bash.
+
+### Added
+
+- Regression tests for URL-prefix boundaries, scope remove/sync, concurrent
+  writers, exclusive claims, multi-surface eligibility, `partial` gaps, surface
+  override, matrix truncation, untriaged queue, report numbering, platform
+  templates, lint regressions, reference resolution, and frontmatter parsing.
+- Repository URLs now point at `https://github.com/h4nt3r2409/hiroX`.
+
+### Not applied
+
+- **P3 skill consolidation.** Still 20 skills. Consolidating them changes the
+  public skill count and Hermes `/hx-*` per-phase indexing, so it needs explicit
+  sign-off. The test still asserts at least 20 skills.

@@ -114,15 +114,22 @@ Rules:
 
 The 42-class matrix is the denominator. Each class has eligible surfaces:
 
-- `access-control` applies to `api`, `admin`, `html`;
+- `access-control` applies to `api`, `admin`, `html`, `payment`, `upload`,
+  `graphql`;
 - `file-upload` applies to `upload`;
 - `xss` applies to `html`;
 - ...
 
-The CLI infers a surface from each operation and renders a matrix. A cell is `-`
-(not eligible), `untested`, or a terminal verdict. The sweep gate requires:
+An operation can carry several surfaces. `/v1/documents/123` is `api` and
+`upload`, `/v1/orders/456` is `api` and `payment`, and `/graphql` is `graphql`
+and `api`, so access control and injection stay eligible on those endpoints. An
+operator can override inference with `hx op add --surface`.
 
-- every operation has at least one coverage row;
+The CLI renders a matrix. A cell is `-` (no surface applies), `untested`, or a
+terminal verdict. `partial` is a recorded-but-unfinished verdict and does **not**
+close a cell. The sweep gate requires:
+
+- every operation has at least one terminal coverage row;
 - every class has at least one terminal verdict somewhere, or a target-wide
   `not_applicable` row with a reason.
 

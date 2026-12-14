@@ -20,22 +20,33 @@ hx export --format json
 ```
 
 `init` creates the tree, `.gitignore`, `SCOPE.md`, empty ledgers, and one allow
-rule for the exact target. Replace that starter rule with the real program scope
-before testing.
+rule for the target host (a URL target is normalized to its host). Replace that
+starter rule with the real program scope before testing.
 
 ## Scope
 
 ```bash
 hx scope add --allow '*.acme.com' --note 'program brief'
 hx scope add --deny 'admin.acme.com' --note 'excluded'
+hx scope remove --allow '*.acme.com'   # also rewrites SCOPE.md
 hx scope list
 hx scope check https://api.acme.com/v1/users
 hx scope check api.acme.com --json
 ```
 
-Patterns: exact host, `*.apex` (subdomains only), glob, CIDR,
-`https://...` prefix, `regex:...`, `!pattern` (negation). Deny wins. No allow
-rule match means exit 2.
+Patterns: exact host, `*.apex` (subdomains only), glob, CIDR, `regex:...`,
+`!pattern` (negation), and a URL prefix.
+
+A URL-prefix rule is path-scoped: scheme, host, and effective port must match
+exactly, and the target path must equal the rule path or sit beneath it after
+normalization. `https://acme.com` does **not** authorize
+`https://acme.com.evil.com`, `http://acme.com`, or `https://acme.com:8443`, and
+`https://app.acme.com/app` does **not** authorize `.../app-admin` or
+`.../app/../admin`.
+
+Deny wins. No allow rule match means exit 2. `scope add` and `scope remove`
+rewrite `SCOPE.md` from `engagement.json`, so the two never drift; do not
+hand-edit either.
 
 ## Access mode
 
@@ -96,11 +107,17 @@ hx asset list --kind host
 
 hx op add --method GET --url 'https://api.acme.com/v1/users/123' \
   --auth user_a --status 200 --source browser
+hx op add --method GET --url 'https://acme.com/' --surface host
 hx op shape 'https://api.acme.com/v1/users/123'   # -> /v1/users/{id}
 hx op list --host api.acme.com
 hx op list --untested access-control
 hx op exclude --shape '/health' --reason 'static health check, no security surface'
 ```
+
+An operation has one or more **surfaces**. The CLI infers them from the URL
+(`/v1/documents/123` is `api` + `upload`; `/v1/orders/456` is `api` + `payment`;
+`/graphql` is `graphql` + `api`). Pass `--surface` (comma-separated) to override
+when inference is wrong, for example `--surface host` for an apex page.
 
 On Git Bash, a bare `--shape /v1/users/{id}` is rewritten to a Windows path.
 Quote it as `--shape 'v1/users/{id}'` or set `MSYS_NO_PATHCONV=1`. The CLI
@@ -120,7 +137,13 @@ hx coverage set --class xss --shape '/search' --host app.example.com \
 hx coverage list --class access-control
 hx coverage gaps
 hx coverage matrix --out hunt/phase-02-coverage.md
+hx coverage matrix --limit 0 --out hunt/phase-02-coverage.md   # no truncation
 ```
+
+Verdicts are `tested`, `blocked`, `not_applicable`, and `partial`. `partial`
+records unfinished work and does **not** close the cell: the gap and the phase
+gate still count it as untested. The matrix shows every operation by default;
+`--limit N` truncates with a visible note.
 
 `coverage set` refuses a host that fails the scope gate (exit 2). Add a
 first-party sibling to scope with evidence before recording coverage on it.

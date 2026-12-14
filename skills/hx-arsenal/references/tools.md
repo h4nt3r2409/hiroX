@@ -9,7 +9,7 @@ use curl or record the capability as blocked.
 |---|---|---|
 | `subfinder` | Passive subdomain enumeration | `-silent`, cap 200 for probing |
 | `assetfinder` | Alternate passive source | `--subs-only`, dedupe |
-| `amass` | Deeper enumeration | passive only in p00 |
+| `amass` | Deeper enumeration for later cycles | not run in p00; p00 is bounded passive enumeration |
 | `dnsx` | Resolve/probe DNS | bounded list |
 | `httpx` | Live host probe, tech, title, status | `-silent -status-code -title -tech-detect -follow-redirects` |
 | `katana` | Crawl | `-silent -depth 3 -jc`, in-scope only |

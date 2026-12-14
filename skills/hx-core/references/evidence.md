@@ -47,7 +47,8 @@ screenshots/01-cross-tenant-document.png
 Before storing or citing:
 
 - Replace `Cookie`, `Set-Cookie`, `Authorization`, and API-key values with
-  `[REDACTED]`; keep only the header name and a stable suffix if needed.
+  `[REDACTED]`; keep only the header name. Do not keep a stable suffix that
+  could identify a real session across reports.
 - Redact third-party names, emails, phone numbers, addresses, and government IDs.
   Keep usernames, trace IDs, and object IDs that are needed to reproduce.
 - Redact CSRF tokens and session IDs from screenshots or blur them.

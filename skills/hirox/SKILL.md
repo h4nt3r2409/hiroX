@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: hiroX
   version: "1.0.0"
-  homepage: https://github.com/your-org/hirox
+  homepage: https://github.com/h4nt3r2409/hiroX
 ---
 
 # hiroX
@@ -29,7 +29,9 @@ Agent.
 
    If a workspace exists, read `hx brief` before doing anything. Do not infer
    state from the conversation.
-3. **Scope.** Replace the starter allow rule with the real brief:
+3. **Scope.** Replace the starter allow rule with the real brief. `hx scope
+   remove --allow <starter>` deletes it; `hx scope add/remove` rewrites
+   `SCOPE.md`:
 
    ```bash
    hx scope add --allow '*.example.com' --note 'program brief'
@@ -57,7 +59,7 @@ Read the workspace first, then pick the phase:
 | Recon exists, no access mode | `hx-access` |
 | Access recorded, no `hunt/CLOSEOUT.md` | `hx-sweep`, then `hx-closeout` |
 | Closeout exists | `hx-browser-walk` and/or `hx-critical-hunt` goal cycles |
-| Unprefixed `REPORT-*.md` | `hx-triage` |
+| Untriaged reports (`hx report list --untriaged`) | `hx-triage` |
 | DIG/CANDIDATE with no `v2/` | `hx-validate-escalate` |
 | Validated finding | `hx-verify-escalate` |
 | Verified finding | `hx-pre-gate-escalation` (optional), then `hx-triage-gate` |

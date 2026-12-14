@@ -14,14 +14,17 @@ brief is authoritative. Discovery never expands scope.
    hx scope add --deny 'admin.acme.com' --note 'explicit exclusion'
    ```
 
-3. Run the gate against every host before touching it:
+3. Remove or replace stale rules with `hx scope remove`; it rewrites `SCOPE.md`
+   so the review artifact never drifts from the authority.
+
+4. Run the gate against every host before touching it:
 
    ```bash
    hx scope check https://api.acme.com || exit 2
    ```
 
-4. Keep `SCOPE.md` in sync. If the brief changes, add the new rules and re-check
-   every host created or discovered since the change.
+5. Keep `SCOPE.md` in sync. `hx scope add/remove` does it for you. If the brief
+   changes, update the rules and re-check every host created or discovered since.
 
 `hx scope check` is deny-wins and default-deny. A host is in scope only when an
 allow rule matches and no deny rule matches. No allow list means no
@@ -35,7 +38,7 @@ authorization, not "everything."
 | `*.acme.com` | any subdomain, not the apex |
 | `*acme.com` | glob |
 | `10.0.0.0/8` | CIDR |
-| `https://acme.com/app` | URL prefix (and its host) |
+| `https://acme.com/app` | URL prefix: exact scheme, host, port, and path boundary |
 | `regex:^api\d+\.acme\.com$` | regular expression over the full target |
 | `!admin.acme.com` in the allow list | negation; treat as deny |
 

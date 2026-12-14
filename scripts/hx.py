@@ -14,14 +14,18 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import shutil
 import sys
-from urllib.parse import parse_qsl
+import tempfile
+import time
+from urllib.parse import parse_qsl, urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,7 +41,7 @@ CLASSES: dict[str, tuple[str, set[str]]] = {
     "host-header": ("Host header injection", {"html", "api"}),
     "cache": ("Cache poisoning / deception", {"html", "api"}),
     "smuggling": ("HTTP request smuggling", {"api"}),
-    "auth-bypass": ("Auth bypass", {"auth", "api", "admin"}),
+    "auth-bypass": ("Auth bypass", {"auth", "api", "admin", "payment", "graphql"}),
     "session": ("Session management", {"auth", "api"}),
     "mfa": ("MFA bypass", {"auth"}),
     "ato": ("Account takeover", {"auth", "api"}),
@@ -45,7 +49,8 @@ CLASSES: dict[str, tuple[str, set[str]]] = {
     "oauth": ("OAuth / OIDC", {"auth"}),
     "saml": ("SAML / SSO", {"auth"}),
     "jwt": ("JWT crypto", {"api", "auth"}),
-    "access-control": ("Access control / IDOR", {"api", "admin", "html"}),
+    "access-control": ("Access control / IDOR",
+                       {"api", "admin", "html", "payment", "upload", "graphql"}),
     "mass-assignment": ("Mass assignment", {"api"}),
     "api-misconfig": ("API misconfiguration", {"api"}),
     "graphql": ("GraphQL", {"graphql"}),
@@ -129,8 +134,13 @@ PHASE_ALIASES = {
     "08a": "p08a", "9": "p09", "09": "p09", "10": "p10",
 }
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
-TERMINAL_VERDICTS = {"tested", "blocked", "not_applicable", "partial"}
+VERDICTS = {"tested", "blocked", "not_applicable", "partial"}
+# "partial" records unfinished work; it never closes a class or an operation.
+TERMINAL_VERDICTS = {"tested", "blocked", "not_applicable"}
 DECISIONS = {"DIG", "CANDIDATE", "NA", "MERGED"}
+SURFACES = {"api", "html", "auth", "admin", "upload", "graphql", "websocket",
+            "payment", "redirect", "host", "service", "artifact"}
+SUPPORTED_TEMPLATES = ("generic", "hackerone", "bugcrowd", "intigriti", "immunefi")
 
 REPORT_HEADINGS = [
     "summary", "affected asset", "severity", "prerequisites",
@@ -192,11 +202,26 @@ def load_json(path: Path, default):
         raise BfError(f"invalid JSON in {path}: {exc}") from exc
 
 
-def save_json(path: Path, obj) -> None:
+def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def save_json(path: Path, obj) -> None:
+    _atomic_write(path, json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -215,19 +240,70 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
+    _atomic_write(
+        path,
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
-        encoding="utf-8",
     )
-    os.replace(tmp, path)
 
 
 def append_jsonl(path: Path, row: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+@contextlib.contextmanager
+def workspace_lock(ws: Path, timeout: float = 30.0):
+    """Cross-platform exclusive lock for a workspace's mutating commands.
+
+    Uses O_CREAT|O_EXCL (atomic on POSIX and Windows). A lock older than
+    `timeout` seconds is treated as stale and reclaimed, so a crashed process
+    cannot wedge the workspace forever.
+    """
+    lock_path = ws / "blackboard" / ".lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    delay = 0.01
+    fd = None
+    while fd is None:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        except (FileExistsError, PermissionError):
+            # PermissionError on Windows means another writer is mid-unlink of
+            # the lock; treat it as contention, not failure.
+            try:
+                age = time.time() - lock_path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if age > timeout:
+                try:
+                    lock_path.unlink()
+                except (FileNotFoundError, PermissionError):
+                    pass
+                continue
+            if time.monotonic() - start > timeout:
+                raise BfError(
+                    f"timed out waiting for workspace lock: {lock_path} "
+                    "(another hx command may be stuck; delete the lock if no process is active)",
+                    4,
+                )
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
+    try:
+        try:
+            os.write(fd, str(os.getpid()).encode("ascii", "replace"))
+        except OSError:
+            pass
+        yield
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock_path.unlink()
+        except (FileNotFoundError, PermissionError):
+            pass
 
 
 def next_id(rows: list[dict], prefix: str) -> str:
@@ -327,6 +403,57 @@ def host_of_url(url: str) -> str:
     return _host_of(url)[0]
 
 
+def _url_parts(value: str):
+    """Parse a value as a URL. Returns None when it has no scheme."""
+    v = value.strip()
+    if "://" not in v:
+        return None
+    try:
+        parts = urlsplit(v)
+    except ValueError:
+        return None
+    if not parts.scheme or not parts.hostname:
+        return None
+    return parts
+
+
+def _normalized_path(path: str) -> str:
+    p = posixpath.normpath("/" + (path or "").lstrip("/"))
+    return "/" if p == "/." else p
+
+
+def _url_matches_rule(rule: str, target: str) -> bool:
+    """A URL-prefix scope rule matches a target only when scheme, host, port,
+    and a normalized path boundary all match.
+
+    `https://acme.com` does NOT authorize `https://acme.com.evil.com`.
+    `https://app.acme.com/app` does NOT authorize `.../app-admin` or
+    `.../app/../admin`.
+    """
+    rule_parts = _url_parts(rule)
+    target_parts = _url_parts(target)
+    if rule_parts is None or target_parts is None:
+        return False
+    if rule_parts.scheme.lower() != target_parts.scheme.lower():
+        return False
+    rule_host = (rule_parts.hostname or "").lower()
+    target_host = (target_parts.hostname or "").lower()
+    if rule_host != target_host:
+        return False
+    try:
+        rule_port = rule_parts.port or (443 if rule_parts.scheme.lower() == "https" else 80)
+        target_port = target_parts.port or (443 if target_parts.scheme.lower() == "https" else 80)
+    except ValueError:
+        return False
+    if rule_port != target_port:
+        return False
+    rule_path = _normalized_path(rule_parts.path)
+    target_path = _normalized_path(target_parts.path)
+    if rule_path == "/":
+        return True
+    return target_path == rule_path or target_path.startswith(rule_path.rstrip("/") + "/")
+
+
 def _match_one(pattern: str, host: str, target: str) -> bool:
     p = pattern.strip()
     if not p:
@@ -339,8 +466,9 @@ def _match_one(pattern: str, host: str, target: str) -> bool:
     if p.startswith("!"):
         return False
     if "://" in p:
-        # A URL-prefix rule is a path-scoped authorization, not a host rule.
-        return target.lower().startswith(p.lower())
+        # A URL-prefix rule is a path-scoped authorization: scheme, host, port,
+        # and normalized path boundary must all match.
+        return _url_matches_rule(p, target)
     if "/" in p and re.fullmatch(r"[0-9a-fA-F:.]+/\d+", p):
         try:
             net = ipaddress.ip_network(p, strict=False)
@@ -379,21 +507,61 @@ def check_scope(eng: dict, target: str) -> tuple[bool, str, dict | None]:
     return False, "no allow rule matched (default deny)", None
 
 
+def render_scope_md(ws: Path, eng: dict) -> None:
+    scope = eng.get("scope", {})
+    lines = ["# Scope - " + str(eng.get("name") or eng.get("target") or "target"), ""]
+    lines += [f"Target: `{eng.get('target', '')}`", ""]
+    lines.append("## In scope")
+    allow = scope.get("allow", [])
+    lines += [f"- `{r.get('pattern', '')}`" + (f" - {r['note']}" if r.get("note") else "")
+              for r in allow] or ["- (none)"]
+    lines += ["", "## Out of scope"]
+    deny = scope.get("deny", [])
+    lines += [f"- `{r.get('pattern', '')}`" + (f" - {r['note']}" if r.get("note") else "")
+              for r in deny] or ["- (none)"]
+    lines += ["", "_Generated by `hx`; authoritative rules live in "
+              "`engagement.json`. Use `hx scope add|remove` to change them._", ""]
+    (ws / "SCOPE.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _persist_scope(ws: Path, eng: dict, etype: str, message: str, **data) -> None:
+    eng["updated_at"] = now()
+    save_json(ws / "engagement.json", eng)
+    render_scope_md(ws, eng)
+    event(ws, etype, message, **data)
+
+
 def cmd_scope(args) -> int:
     ws = ws_from(args)
     eng = ensure_ws(ws)
     if args.scope_cmd == "add":
-        scope = eng.setdefault("scope", {"allow": [], "deny": []})
-        bucket = "allow" if args.allow else "deny"
-        pat = args.allow or args.deny
-        if any(r.get("pattern") == pat for r in scope.get(bucket, [])):
-            print(f"already present in {bucket}: {pat}")
-            return 0
-        scope.setdefault(bucket, []).append({"pattern": pat, "note": args.note or ""})
-        eng["updated_at"] = now()
-        save_json(ws / "engagement.json", eng)
-        event(ws, "scope", f"scope {bucket} added", pattern=pat)
+        with workspace_lock(ws):
+            eng = ensure_ws(ws)
+            scope = eng.setdefault("scope", {"allow": [], "deny": []})
+            bucket = "allow" if args.allow else "deny"
+            pat = (args.allow or args.deny).strip()
+            if any(r.get("pattern") == pat for r in scope.setdefault(bucket, [])):
+                print(f"already present in {bucket}: {pat}")
+                return 0
+            scope[bucket].append({"pattern": pat, "note": args.note or ""})
+            _persist_scope(ws, eng, "scope", f"scope {bucket} added", pattern=pat)
         print(f"added {bucket}: {pat}")
+        print("scope synced to SCOPE.md")
+        return 0
+    if args.scope_cmd == "remove":
+        with workspace_lock(ws):
+            eng = ensure_ws(ws)
+            scope = eng.setdefault("scope", {"allow": [], "deny": []})
+            bucket = "allow" if args.allow else "deny"
+            pat = (args.allow or args.deny).strip()
+            before = scope.setdefault(bucket, [])
+            after = [r for r in before if r.get("pattern") != pat]
+            if len(after) == len(before):
+                raise BfError(f"rule not present in {bucket}: {pat}", 4)
+            scope[bucket] = after
+            _persist_scope(ws, eng, "scope", f"scope {bucket} removed", pattern=pat)
+        print(f"removed {bucket}: {pat}")
+        print("scope synced to SCOPE.md")
         return 0
     if args.scope_cmd == "list":
         scope = eng.get("scope", {})
@@ -473,7 +641,13 @@ def cmd_init(args) -> int:
             raise BfError(f"scope file not found: {sp}")
         allow, deny = parse_scope_file(sp)
         shutil.copyfile(sp, ws / "SCOPE.md")
-    target_norm = args.target.strip().lower()
+    target_norm = host_of_url(args.target) or args.target.strip().lower()
+    parsed_target = _url_parts(args.target)
+    if parsed_target is not None:
+        # A root URL becomes a host rule; a URL with a real path keeps the path
+        # so `hx init --target https://acme.com/app` does not broaden scope.
+        if _normalized_path(parsed_target.path) != "/":
+            target_norm = args.target.strip()
     if not allow and not deny:
         allow = [{"pattern": target_norm, "note": "initial target; expand from the program brief"}]
     eng = {
@@ -495,12 +669,10 @@ def cmd_init(args) -> int:
         "limits": {"soft_deadline": None, "hard_deadline": None, "max_workers": 4},
     }
     save_json(eng_path, eng)
-    if not (ws / "SCOPE.md").exists():
-        lines = ["# Scope - " + args.name, "", "## In scope"]
-        lines += [f"- `{r['pattern']}`" for r in allow] or ["- (none)"]
-        lines += ["", "## Out of scope"]
-        lines += [f"- `{r['pattern']}`" for r in deny] or ["- (none)"]
-        (ws / "SCOPE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # `hx init` always mirrors the starter scope; later edits go through
+    # `hx scope add/remove`, which re-sync. A custom --scope-file is copied above
+    # and re-rendered here from the parsed rules.
+    render_scope_md(ws, eng)
     event(ws, "init", "workspace initialized", target=args.target)
     print(f"initialized hiroX workspace: {ws}")
     print(f"target: {args.target}  scope rules: {len(allow)} allow / {len(deny)} deny")
@@ -548,10 +720,11 @@ def coverage_gaps(ws: Path) -> dict:
     for op in ops:
         if excluded(op):
             continue
-        surface = op.get("surface") or infer_surface(op)
+        op_surfaces = infer_surfaces(op)
         host, shape = op_host(op), op_shape(op)
         for cls, (_, surfaces) in CLASSES.items():
-            if surface not in surfaces:
+            eligible = [s for s in op_surfaces if s in surfaces]
+            if not eligible:
                 continue
             hit = any(
                 r.get("class") == cls and covers(r, host, shape)
@@ -559,7 +732,8 @@ def coverage_gaps(ws: Path) -> dict:
             )
             if not hit:
                 strict_cells.append({"class": cls, "host": host,
-                                     "shape": shape, "surface": surface})
+                                     "shape": shape,
+                                     "surface": ",".join(eligible)})
     return {
         "class_gaps": class_gaps,
         "untested_ops": untested_ops,
@@ -577,10 +751,12 @@ def cmd_access(args) -> int:
         mode = args.mode.upper()
         if mode not in ("RICH", "PARTIAL", "UNAUTH"):
             raise BfError("mode must be RICH, PARTIAL, or UNAUTH")
-        eng["access_mode"] = mode
-        eng["updated_at"] = now()
-        save_json(ws / "engagement.json", eng)
-        event(ws, "access", "access mode recorded", mode=mode)
+        with workspace_lock(ws):
+            eng = ensure_ws(ws)
+            eng["access_mode"] = mode
+            eng["updated_at"] = now()
+            save_json(ws / "engagement.json", eng)
+            event(ws, "access", "access mode recorded", mode=mode)
         print(f"access mode: {mode}")
         return 0
     print(eng.get("access_mode", "UNKNOWN"))
@@ -805,26 +981,31 @@ def _lint_report(path: Path, ws: Path, strict: bool = True) -> tuple[list[str], 
             candidates.append(m.group(1).strip())
         for m in re.finditer(r"`((?:evidence|screenshots|raw|dig)/[^`]+)`", text):
             candidates.append(m.group(1).strip())
+        # Only a local, existing artifact satisfies the evidence requirement.
+        # A remote image link is not evidence I captured and must not pass.
         existing = False
         for target in candidates:
             if target.startswith(("http://", "https://", "data:")):
-                existing = True
-                break
+                continue
             if (path.parent / target).exists() or (ws / target).exists():
                 existing = True
                 break
         if not existing:
-            errors.append("no evidence artifact path that exists (image or evidence/raw/dig path)")
+            errors.append("no local evidence artifact path that exists "
+                          "(image or evidence/raw/dig path)")
     for phrase in HEDGING:
         if phrase in text.lower():
             errors.append(f"hedging phrase (give concrete demonstrated impact): {phrase}")
+    jwt_flagged = False
     for line in text.splitlines():
         low = line.strip().lower()
-        if re.match(r"^(cookie|set-cookie|authorization)\s*:", low) and "redacted" not in low:
+        if (re.match(r"^[-*]?\s*(cookie|set-cookie|authorization)\s*:", low)
+                and "redacted" not in low):
             errors.append("unredacted cookie/authorization value in report")
-        if re.search(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", line):
+        if (not jwt_flagged
+                and re.search(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", line)):
             errors.append("JWT-shaped value in report; redact it")
-            break
+            jwt_flagged = True
     severity_line = ""
     m = re.search(r"(?im)^##\s+severity\s*$\s*(?:\n\s*)+([A-Za-z]+)", text)
     if m:
@@ -1007,11 +1188,13 @@ def cmd_phase(args) -> int:
         return 0
     phase = norm_phase(args.phase)
     if args.phase_cmd == "start":
-        eng["phase"] = phase
-        eng["phase_status"] = "in_progress"
-        eng["updated_at"] = now()
-        save_json(ws / "engagement.json", eng)
-        event(ws, "phase", "phase started", phase=phase)
+        with workspace_lock(ws):
+            eng = ensure_ws(ws)
+            eng["phase"] = phase
+            eng["phase_status"] = "in_progress"
+            eng["updated_at"] = now()
+            save_json(ws / "engagement.json", eng)
+            event(ws, "phase", "phase started", phase=phase)
         print(f"phase {phase} started")
         return 0
     if args.phase_cmd == "finish":
@@ -1022,19 +1205,21 @@ def cmd_phase(args) -> int:
                 print("  - " + f)
             print("fix the failures or re-run with --force to record a forced finish")
             return 3
-        if phase == "p01":
-            handoff = ws / "hunt" / "phase-01-access.md"
-            if handoff.is_file():
-                m = re.search(r"##\s+ACCESS MODE\s*\n+\s*(RICH|PARTIAL|UNAUTH)",
-                              handoff.read_text(encoding="utf-8", errors="replace"), re.I)
-                if m:
-                    eng["access_mode"] = m.group(1).upper()
-        eng["phase"] = phase
-        eng["phase_status"] = "done"
-        eng["updated_at"] = now()
-        save_json(ws / "engagement.json", eng)
-        event(ws, "phase", "phase finished", phase=phase, forced=bool(args.force),
-              failures=fails)
+        with workspace_lock(ws):
+            eng = ensure_ws(ws)
+            if phase == "p01":
+                handoff = ws / "hunt" / "phase-01-access.md"
+                if handoff.is_file():
+                    m = re.search(r"##\s+ACCESS MODE\s*\n+\s*(RICH|PARTIAL|UNAUTH)",
+                                  handoff.read_text(encoding="utf-8", errors="replace"), re.I)
+                    if m:
+                        eng["access_mode"] = m.group(1).upper()
+            eng["phase"] = phase
+            eng["phase_status"] = "done"
+            eng["updated_at"] = now()
+            save_json(ws / "engagement.json", eng)
+            event(ws, "phase", "phase finished", phase=phase, forced=bool(args.force),
+                  failures=fails)
         print(f"phase {phase} finished" + (" (forced)" if args.force and fails else ""))
         return 0
     if args.phase_cmd == "gate":
@@ -1057,14 +1242,17 @@ def cmd_goal(args) -> int:
     data = load_json(path, {"schema": "hirox/goals/v1", "goals": []})
     goals = data.setdefault("goals", [])
     if args.goal_cmd == "add":
-        gid = args.id or next_id(goals, "G")
-        if any(g.get("id") == gid for g in goals):
-            raise BfError(f"goal already exists: {gid}")
-        goal = {"id": gid, "text": args.text, "class": args.cls or "",
-                "status": "open", "evidence": [], "created_at": now()}
-        goals.append(goal)
-        save_json(path, data)
-        event(ws, "goal", "goal added", goal=gid, text=args.text)
+        with workspace_lock(ws):
+            data = load_json(path, {"schema": "hirox/goals/v1", "goals": []})
+            goals = data.setdefault("goals", [])
+            gid = args.id or next_id(goals, "G")
+            if any(g.get("id") == gid for g in goals):
+                raise BfError(f"goal already exists: {gid}")
+            goal = {"id": gid, "text": args.text, "class": args.cls or "",
+                    "status": "open", "evidence": [], "created_at": now()}
+            goals.append(goal)
+            save_json(path, data)
+            event(ws, "goal", "goal added", goal=gid, text=args.text)
         print(f"added {gid}: {args.text}")
         return 0
     if args.goal_cmd == "list":
@@ -1075,17 +1263,20 @@ def cmd_goal(args) -> int:
                 print(f"{g.get('id')} [{g.get('status')}] {g.get('text')}")
         return 0
     if args.goal_cmd in ("close", "block"):
-        goal = next((g for g in goals if g.get("id") == args.id), None)
-        if not goal:
-            raise BfError(f"goal not found: {args.id}")
-        goal["status"] = "done" if args.goal_cmd == "close" else "blocked"
-        goal["updated_at"] = now()
-        if args.goal_cmd == "close" and args.evidence:
-            goal.setdefault("evidence", []).append(args.evidence)
-        if args.goal_cmd == "block":
-            goal["reason"] = args.reason or ""
-        save_json(path, data)
-        event(ws, "goal", f"goal {goal['status']}", goal=args.id)
+        with workspace_lock(ws):
+            data = load_json(path, {"schema": "hirox/goals/v1", "goals": []})
+            goals = data.setdefault("goals", [])
+            goal = next((g for g in goals if g.get("id") == args.id), None)
+            if not goal:
+                raise BfError(f"goal not found: {args.id}")
+            goal["status"] = "done" if args.goal_cmd == "close" else "blocked"
+            goal["updated_at"] = now()
+            if args.goal_cmd == "close" and args.evidence:
+                goal.setdefault("evidence", []).append(args.evidence)
+            if args.goal_cmd == "block":
+                goal["reason"] = args.reason or ""
+            save_json(path, data)
+            event(ws, "goal", f"goal {goal['status']}", goal=args.id)
         print(f"{args.id} -> {goal['status']}")
         return 0
     raise BfError("goal subcommand required", 5)
@@ -1096,11 +1287,12 @@ def cmd_constraint(args) -> int:
     ensure_ws(ws)
     path = ws / "blackboard" / "constraints.jsonl"
     if args.constraint_cmd == "add":
-        rows = read_jsonl(path)
-        row = {"id": next_id(rows, "C"), "type": args.type, "text": args.text,
-               "source": args.source or "", "created_at": now()}
-        append_jsonl(path, row)
-        event(ws, "constraint", "constraint added", id=row["id"], type=row["type"])
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            row = {"id": next_id(rows, "C"), "type": args.type, "text": args.text,
+                   "source": args.source or "", "created_at": now()}
+            append_jsonl(path, row)
+            event(ws, "constraint", "constraint added", id=row["id"], type=row["type"])
         print(f"added {row['id']} [{row['type']}] {row['text']}")
         return 0
     rows = read_jsonl(path)
@@ -1115,24 +1307,26 @@ def cmd_intent(args) -> int:
     path = ws / "blackboard" / "intents.jsonl"
     rows = read_jsonl(path)
     if args.intent_cmd == "add":
-        if args.dedupe_key and any(
-            r.get("dedupe_key") == args.dedupe_key
-            and r.get("state") not in ("dropped", "done", "blocked")
-            for r in rows
-        ):
-            print(f"dedupe: an open intent already has key {args.dedupe_key}")
-            return 0
-        iid = next_id(rows, "I")
-        row = {
-            "id": iid, "title": args.title, "goal": args.goal or "",
-            "lane": args.lane or "hunt", "class": args.cls or "",
-            "target": args.target or "", "risk": args.risk or "medium",
-            "dedupe_key": args.dedupe_key or "", "state": "proposed",
-            "owner": "", "result": "", "evidence": [], "created_at": now(),
-            "updated_at": now(),
-        }
-        append_jsonl(path, row)
-        event(ws, "intent", "intent proposed", id=iid, title=args.title)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            if args.dedupe_key and any(
+                r.get("dedupe_key") == args.dedupe_key
+                and r.get("state") not in ("dropped", "done", "blocked")
+                for r in rows
+            ):
+                print(f"dedupe: an open intent already has key {args.dedupe_key}")
+                return 0
+            iid = next_id(rows, "I")
+            row = {
+                "id": iid, "title": args.title, "goal": args.goal or "",
+                "lane": args.lane or "hunt", "class": args.cls or "",
+                "target": args.target or "", "risk": args.risk or "medium",
+                "dedupe_key": args.dedupe_key or "", "state": "proposed",
+                "owner": "", "result": "", "evidence": [], "created_at": now(),
+                "updated_at": now(),
+            }
+            append_jsonl(path, row)
+            event(ws, "intent", "intent proposed", id=iid, title=args.title)
         print(f"added {iid}: {args.title}")
         return 0
     if args.intent_cmd == "list":
@@ -1154,22 +1348,33 @@ def cmd_intent(args) -> int:
             print("no proposed intents")
         return 0
     if args.intent_cmd in ("claim", "done", "block", "drop"):
-        intent = next((r for r in rows if r.get("id") == args.id), None)
-        if not intent:
-            raise BfError(f"intent not found: {args.id}")
-        mapping = {"claim": "claimed", "done": "done", "block": "blocked", "drop": "dropped"}
-        intent["state"] = mapping[args.intent_cmd]
-        intent["updated_at"] = now()
-        if args.intent_cmd == "claim":
-            intent["owner"] = args.owner or ""
-        elif args.intent_cmd == "done":
-            intent["result"] = args.result or ""
-            if args.evidence:
-                intent.setdefault("evidence", []).append(args.evidence)
-        elif args.intent_cmd in ("block", "drop"):
-            intent["reason"] = args.reason or ""
-        write_jsonl(path, rows)
-        event(ws, "intent", f"intent {intent['state']}", id=args.id)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            intent = next((r for r in rows if r.get("id") == args.id), None)
+            if not intent:
+                raise BfError(f"intent not found: {args.id}")
+            mapping = {"claim": "claimed", "done": "done",
+                       "block": "blocked", "drop": "dropped"}
+            # A claim is a compare-and-set: never hand one intent to two workers.
+            if (args.intent_cmd == "claim"
+                    and intent.get("state") in ("claimed", "running")
+                    and intent.get("owner")
+                    and args.owner
+                    and intent.get("owner") != args.owner):
+                raise BfError(
+                    f"intent {args.id} is already claimed by {intent.get('owner')}", 4)
+            intent["state"] = mapping[args.intent_cmd]
+            intent["updated_at"] = now()
+            if args.intent_cmd == "claim":
+                intent["owner"] = args.owner or ""
+            elif args.intent_cmd == "done":
+                intent["result"] = args.result or ""
+                if args.evidence:
+                    intent.setdefault("evidence", []).append(args.evidence)
+            elif args.intent_cmd in ("block", "drop"):
+                intent["reason"] = args.reason or ""
+            write_jsonl(path, rows)
+            event(ws, "intent", f"intent {intent['state']}", id=args.id)
         print(f"{args.id} -> {intent['state']}")
         return 0
     raise BfError("intent subcommand required", 5)
@@ -1179,28 +1384,67 @@ def cmd_intent(args) -> int:
 # assets and operations
 # ---------------------------------------------------------------------------
 
-def infer_surface(op: dict) -> str:
-    if op.get("surface"):
-        return op["surface"]
+def parse_surfaces(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts = re.split(r"[,\s]+", value)
+    else:
+        parts = list(value)
+    out = []
+    for part in parts:
+        part = str(part).strip().lower()
+        if not part:
+            continue
+        if part not in SURFACES:
+            raise BfError(f"unknown surface: {part} (known: {', '.join(sorted(SURFACES))})")
+        if part not in out:
+            out.append(part)
+    return out
+
+
+def infer_surfaces(op: dict) -> list[str]:
+    """Return every surface an operation belongs to.
+
+    An operation can be several things at once: `/v1/documents/123` is both
+    `api` and `upload`, `/v1/orders/456` is `api` and `payment`, `/graphql` is
+    `graphql` and `api`. A single label would make access control and injection
+    ineligible on the most common IDOR endpoints.
+    """
+    explicit = parse_surfaces(op.get("surfaces") or op.get("surface"))
+    if explicit:
+        return explicit
     url = str(op.get("url", "")).lower()
     path = url.split("://", 1)[-1]
-    if "://" in url and url.startswith(("ws://", "wss://")):
-        return "websocket"
-    if re.search(r"(socket\.io|/websocket|/ws\b)", path):
-        return "websocket"
+    surfaces: list[str] = []
+    if url.startswith(("ws://", "wss://")) or re.search(r"(socket\.io|/websocket|/ws\b)", path):
+        surfaces.append("websocket")
     if re.search(r"(graphql|graphiql)", path):
-        return "graphql"
+        surfaces.extend(["graphql", "api"])
     if re.search(r"(upload|avatar|import|attachment|file|media|document|image)", path):
-        return "upload"
+        surfaces.append("upload")
     if re.search(r"(login|signin|signup|register|reset|forgot|oauth|saml|sso|mfa|otp|verify|token|session)", path):
-        return "auth"
+        surfaces.append("auth")
     if re.search(r"(admin|internal|manage|console|dashboard|staff)", path):
-        return "admin"
+        surfaces.append("admin")
     if re.search(r"(pay|checkout|billing|subscription|invoice|coupon|cart|order|refund|wallet|transfer)", path):
-        return "payment"
-    if re.search(r"(/api/|/api\b|/v\d+/|graphql)", path) or path.startswith("api."):
-        return "api"
-    return "html"
+        surfaces.append("payment")
+    if re.search(r"(redirect|next=|return=|returnurl|callback|continue=|url=)", path):
+        surfaces.append("redirect")
+    if (re.search(r"(/api/|/api\b|/v\d+/)", path)
+            or path.startswith("api.")
+            or re.search(r"([?&](format|json|api)=)", path)):
+        surfaces.append("api")
+    if not surfaces:
+        surfaces.append("html")
+    # An API path is always also api-eligible, even if it carries other labels.
+    if "api" not in surfaces and re.search(r"(/api/|/v\d+/)", path):
+        surfaces.append("api")
+    return surfaces
+
+
+def surface_labels(op: dict) -> str:
+    return ",".join(infer_surfaces(op))
 
 
 def shape_of(url: str) -> str:
@@ -1236,21 +1480,24 @@ def cmd_asset(args) -> int:
             ok, reason, _ = check_scope(eng, args.value)
             if not ok:
                 print(f"WARNING: {args.value} is out of scope ({reason}); recorded anyway for triage")
-        existing = next((r for r in rows
-                         if r.get("kind") == args.kind and r.get("value") == args.value), None)
-        if existing:
-            print(f"exists: {existing.get('id')} {args.kind} {args.value}")
-            return 0
         meta = {}
         if args.meta:
             try:
                 meta = json.loads(args.meta)
             except json.JSONDecodeError as exc:
                 raise BfError(f"--meta is not valid JSON: {exc}") from exc
-        row = {"id": next_id(rows, "A"), "kind": args.kind, "value": args.value,
-               "source": args.source or "", "meta": meta, "created_at": now()}
-        append_jsonl(path, row)
-        event(ws, "asset", "asset added", id=row["id"], kind=args.kind)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            existing = next((r for r in rows
+                             if r.get("kind") == args.kind
+                             and r.get("value") == args.value), None)
+            if existing:
+                print(f"exists: {existing.get('id')} {args.kind} {args.value}")
+                return 0
+            row = {"id": next_id(rows, "A"), "kind": args.kind, "value": args.value,
+                   "source": args.source or "", "meta": meta, "created_at": now()}
+            append_jsonl(path, row)
+            event(ws, "asset", "asset added", id=row["id"], kind=args.kind)
         print(f"added {row['id']} {args.kind}: {args.value}")
         return 0
     for r in rows:
@@ -1272,33 +1519,42 @@ def cmd_op(args) -> int:
         shape = clean_shape(args.shape) if args.shape else shape_of(args.url)
         auth = args.auth or "unauth"
         host = host_of_url(args.url)
+        explicit = parse_surfaces(args.surface)
         ok, reason, _ = check_scope(eng, args.url)
         if not ok:
             print(f"WARNING: {host} is out of scope ({reason}); recorded anyway for triage")
-        existing = next((r for r in rows
-                         if r.get("method") == args.method.upper()
-                         and r.get("shape") == shape and r.get("auth") == auth
-                         and str(r.get("host") or host_of_url(str(r.get("url", "")))).lower() == host), None)
-        if existing:
-            existing["last_seen"] = now()
-            write_jsonl(path, rows)
-            print(f"exists: {existing.get('id')} {args.method.upper()} {shape} ({auth})")
-            return 0
-        row = {
-            "id": next_id(rows, "O"), "method": args.method.upper(), "url": args.url,
-            "host": host, "shape": shape, "auth": auth, "status": args.status,
-            "source": args.source or "", "surface": infer_surface({"url": args.url}),
-            "created_at": now(), "last_seen": now(),
-        }
-        append_jsonl(path, row)
-        event(ws, "operation", "operation added", id=row["id"], shape=shape)
-        print(f"added {row['id']} {row['method']} {host}{shape} ({auth}, {row['surface']})")
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            existing = next((r for r in rows
+                             if r.get("method") == args.method.upper()
+                             and r.get("shape") == shape and r.get("auth") == auth
+                             and str(r.get("host") or host_of_url(str(r.get("url", "")))).lower() == host), None)
+            if existing:
+                existing["last_seen"] = now()
+                if explicit:
+                    existing["surfaces"] = explicit
+                    existing.pop("surface", None)
+                write_jsonl(path, rows)
+                print(f"exists: {existing.get('id')} {args.method.upper()} {shape} ({auth})")
+                return 0
+            surfaces = explicit or infer_surfaces({"url": args.url})
+            row = {
+                "id": next_id(rows, "O"), "method": args.method.upper(), "url": args.url,
+                "host": host, "shape": shape, "auth": auth, "status": args.status,
+                "source": args.source or "", "surfaces": surfaces,
+                "created_at": now(), "last_seen": now(),
+            }
+            append_jsonl(path, row)
+            event(ws, "operation", "operation added", id=row["id"], shape=shape)
+        print(f"added {row['id']} {row['method']} {host}{shape} "
+              f"({auth}, {','.join(surfaces)})")
         return 0
     if args.op_cmd == "exclude":
-        path = ws / "raw" / "orphan-exclusions.jsonl"
-        append_jsonl(path, {"shape": clean_shape(args.shape), "host": args.host or "",
-                            "reason": args.reason, "created_at": now()})
-        event(ws, "operation", "operation excluded", shape=args.shape)
+        with workspace_lock(ws):
+            path = ws / "raw" / "orphan-exclusions.jsonl"
+            append_jsonl(path, {"shape": clean_shape(args.shape), "host": args.host or "",
+                                "reason": args.reason, "created_at": now()})
+            event(ws, "operation", "operation excluded", shape=args.shape)
         print(f"excluded {args.host or '*'} {clean_shape(args.shape)}")
         return 0
     if args.op_cmd == "list":
@@ -1317,7 +1573,7 @@ def cmd_op(args) -> int:
                 if hit:
                     continue
             print(f"{r.get('id')} {r.get('method')} {r.get('shape')} "
-                  f"({r.get('auth')}, {r.get('surface')})")
+                  f"({r.get('auth')}, {surface_labels(r)})")
         return 0
     raise BfError("op subcommand required", 5)
 
@@ -1333,35 +1589,43 @@ def cmd_coverage(args) -> int:
     rows = read_jsonl(path)
     if args.coverage_cmd == "set":
         vulnclass = norm_class(args.vulnclass)
-        if args.verdict not in TERMINAL_VERDICTS:
+        if args.verdict not in VERDICTS:
             raise BfError(f"unknown verdict: {args.verdict}")
         shape = clean_shape(args.shape)
         host = (args.host or "").lower()
         if not host:
-            ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
+            with workspace_lock(ws):
+                ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
             op = next((o for o in ops if o.get("shape") == shape), None)
             if op:
                 host = str(op.get("host") or host_of_url(str(op.get("url", "")))).lower()
         if host:
             ok, reason, _ = check_scope(eng, host)
-            if not ok and shape.startswith("/"):
+            if not ok and shape not in ("global", "*"):
                 # A URL-prefix scope rule authorizes a path, not the whole host.
-                path_target = f"https://{host}{shape.split('?', 1)[0]}"
-                ok2, reason2, _ = check_scope(eng, path_target)
-                if ok2:
-                    ok, reason = True, reason2
+                # The operation record carries no scheme, so try both.
+                url_path = shape.split("?", 1)[0]
+                for scheme in ("https", "http"):
+                    ok2, reason2, _ = check_scope(eng, f"{scheme}://{host}{url_path}")
+                    if ok2:
+                        ok, reason = True, reason2
+                        break
             if not ok:
                 raise BfError(f"scope denied for {host}: {reason}", 2)
-        row = {
-            "id": next_id(rows, "CV"), "class": vulnclass, "shape": shape,
-            "host": host, "identity": args.identity or "unauth",
-            "verdict": args.verdict, "evidence": args.evidence or "",
-            "note": args.note or "", "created_at": now(),
-        }
-        append_jsonl(path, row)
-        event(ws, "coverage", "coverage recorded", id=row["id"],
-              cls=vulnclass, verdict=args.verdict)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            row = {
+                "id": next_id(rows, "CV"), "class": vulnclass, "shape": shape,
+                "host": host, "identity": args.identity or "unauth",
+                "verdict": args.verdict, "evidence": args.evidence or "",
+                "note": args.note or "", "created_at": now(),
+            }
+            append_jsonl(path, row)
+            event(ws, "coverage", "coverage recorded", id=row["id"],
+                  cls=vulnclass, verdict=args.verdict)
         print(f"recorded {row['id']} {vulnclass} / {host or '*'} {shape} -> {args.verdict}")
+        if args.verdict == "partial":
+            print("note: 'partial' records unfinished work; it does not close this cell")
         return 0
     if args.coverage_cmd == "list":
         cls_filter = norm_class(args.vulnclass) if args.vulnclass else ""
@@ -1394,6 +1658,9 @@ def cmd_coverage(args) -> int:
         gaps = coverage_gaps(ws)
         ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
         rows = read_jsonl(ws / "blackboard" / "coverage.jsonl")
+        total_ops = len(ops)
+        limit = args.limit if args.limit and args.limit > 0 else total_ops
+        shown = ops[:limit]
 
         def op_host(op: dict) -> str:
             return str(op.get("host") or host_of_url(str(op.get("url", "")))).lower()
@@ -1406,15 +1673,18 @@ def cmd_coverage(args) -> int:
                     and str(row.get("host") or "").lower() in ("", host))
 
         lines = ["# Phase 02 coverage matrix", "",
-                 "`-` = not eligible for this surface; `untested` = no terminal row;",
-                 "any other value is the recorded verdict.", "",
-                 "| Class | " + " | ".join(op_label(op) for op in ops[:20]) + " |",
-                 "|---" * (min(len(ops), 20) + 1) + "|"]
+                 "`-` = not eligible for any of this operation's surfaces; "
+                 "`untested` = no terminal row; any other value is the recorded verdict.",
+                 "`partial` counts as untested for gate purposes.", ""]
+        if len(shown) < total_ops:
+            lines += [f"> Showing {len(shown)} of {total_ops} operations. "
+                      f"Re-run with `--limit 0` for the full matrix.", ""]
+        lines += ["| Class | " + " | ".join(op_label(op) for op in shown) + " |",
+                  "|---" * (len(shown) + 1) + "|"]
         for cls, (label, surfaces) in CLASSES.items():
             cells = []
-            for op in ops[:20]:
-                surface = op.get("surface") or infer_surface(op)
-                if surface not in surfaces:
+            for op in shown:
+                if not any(s in surfaces for s in infer_surfaces(op)):
                     cells.append("-")
                     continue
                 host = op_host(op)
@@ -1429,7 +1699,7 @@ def cmd_coverage(args) -> int:
             out = ws / out
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"wrote {out} ({len(CLASSES)} classes x {min(len(ops), 20)} operations)")
+        print(f"wrote {out} ({len(CLASSES)} classes x {len(shown)} of {total_ops} operations)")
         print(f"strict eligible cells untested: {len(gaps['strict_cells'])}")
         return 0
     raise BfError("coverage subcommand required", 5)
@@ -1448,18 +1718,20 @@ def cmd_finding(args) -> int:
         sev = args.severity.upper()
         if sev not in SEVERITIES:
             raise BfError(f"severity must be one of {SEVERITIES}")
-        fid = args.id or next_id(rows, "F")
-        if any(f.get("id") == fid for f in rows):
-            raise BfError(f"finding already exists: {fid}")
-        row = {
-            "id": fid, "title": args.title, "severity": sev,
-            "class": args.cls or "", "asset": args.asset or "",
-            "status": "candidate", "report": args.report or "",
-            "evidence": [args.evidence] if args.evidence else [],
-            "dig": "", "created_at": now(), "updated_at": now(),
-        }
-        append_jsonl(path, row)
-        event(ws, "finding", "finding added", id=fid, title=args.title)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            fid = args.id or next_id(rows, "F")
+            if any(f.get("id") == fid for f in rows):
+                raise BfError(f"finding already exists: {fid}")
+            row = {
+                "id": fid, "title": args.title, "severity": sev,
+                "class": args.cls or "", "asset": args.asset or "",
+                "status": "candidate", "report": args.report or "",
+                "evidence": [args.evidence] if args.evidence else [],
+                "dig": "", "created_at": now(), "updated_at": now(),
+            }
+            append_jsonl(path, row)
+            event(ws, "finding", "finding added", id=fid, title=args.title)
         print(f"added {fid}: {args.title} [{sev}]")
         return 0
     fid_arg = getattr(args, "id", None)
@@ -1478,122 +1750,131 @@ def cmd_finding(args) -> int:
         print(path.relative_to(ws) if path and path.is_absolute() else path or "")
         return 0 if path else 4
     if args.finding_cmd == "status":
-        if not finding:
-            raise BfError(f"finding not found: {args.id}")
         if args.status not in ("candidate", "dig", "validated", "verified",
                                "passed", "rejected", "duplicate"):
             raise BfError("invalid finding status")
-        finding["status"] = args.status
-        finding["updated_at"] = now()
-        write_jsonl(path, rows)
-        event(ws, "finding", "finding status", id=args.id, status=args.status)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            finding = next((f for f in rows if f.get("id") == args.id), None)
+            if not finding:
+                raise BfError(f"finding not found: {args.id}")
+            finding["status"] = args.status
+            finding["updated_at"] = now()
+            write_jsonl(path, rows)
+            event(ws, "finding", "finding status", id=args.id, status=args.status)
         print(f"{args.id} -> {args.status}")
         return 0
     if args.finding_cmd == "update":
-        if not finding:
-            raise BfError(f"finding not found: {args.id}")
-        if args.severity:
-            sev = args.severity.upper()
-            if sev not in SEVERITIES:
-                raise BfError(f"severity must be one of {SEVERITIES}")
-            finding["severity"] = sev
-        for field in ("title", "asset", "report", "dig"):
-            value = getattr(args, field, None)
-            if value:
-                finding[field] = value
-        finding["updated_at"] = now()
-        write_jsonl(path, rows)
-        event(ws, "finding", "finding updated", id=args.id)
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            finding = next((f for f in rows if f.get("id") == args.id), None)
+            if not finding:
+                raise BfError(f"finding not found: {args.id}")
+            if args.severity:
+                sev = args.severity.upper()
+                if sev not in SEVERITIES:
+                    raise BfError(f"severity must be one of {SEVERITIES}")
+                finding["severity"] = sev
+            for field in ("title", "asset", "report", "dig"):
+                value = getattr(args, field, None)
+                if value:
+                    finding[field] = value
+            finding["updated_at"] = now()
+            write_jsonl(path, rows)
+            event(ws, "finding", "finding updated", id=args.id)
         print(f"updated {args.id}")
         return 0
     if args.finding_cmd == "triage":
-        if not finding:
-            raise BfError(f"finding not found: {args.id}")
         decision = args.decision.upper()
         if decision not in DECISIONS:
             raise BfError(f"decision must be one of {sorted(DECISIONS)}")
         sev = args.severity.upper()
         if sev not in SEVERITIES:
             raise BfError(f"severity must be one of {SEVERITIES}")
-        report_rel = finding.get("report")
-        if not report_rel:
-            raise BfError(f"{args.id} has no report path; set it with hx finding status/add")
-        report = ws / report_rel
-        if not report.is_file():
-            raise BfError(f"report not found: {report}")
-        text = report.read_text(encoding="utf-8", errors="replace")
-        text = re.sub(r"<!-- TRIAGE -->.*?<!-- /TRIAGE -->\n?", "", text, flags=re.S)
-        dig_rel = ""
-        if decision in ("DIG", "CANDIDATE"):
-            if finding.get("dig"):
-                dig_rel = str(finding["dig"])
-            else:
-                slug = slugify(finding.get("title", "finding"))
-                base = f"dig/{sev}-{slug}"
-                dig_rel = base
-                n = 2
-                while (ws / dig_rel).exists():
-                    dig_rel = f"{base}-{n}"
-                    n += 1
-        block = [
-            "<!-- TRIAGE -->",
-            f"Decision: {decision}",
-            f"Severity: {sev}",
-            f"Reason: {args.reason}",
-        ]
-        if decision == "CANDIDATE":
-            if args.primitive_proven:
-                block.append(f"Primitive proven: {args.primitive_proven}")
-            if args.prerequisite:
+        with workspace_lock(ws):
+            rows = read_jsonl(path)
+            finding = next((f for f in rows if f.get("id") == args.id), None)
+            if not finding:
+                raise BfError(f"finding not found: {args.id}")
+            report_rel = finding.get("report")
+            if not report_rel:
+                raise BfError(f"{args.id} has no report path; set it with hx finding status/add")
+            report = ws / report_rel
+            if not report.is_file():
+                raise BfError(f"report not found: {report}")
+            text = report.read_text(encoding="utf-8", errors="replace")
+            text = re.sub(r"<!-- TRIAGE -->.*?<!-- /TRIAGE -->\n?", "", text, flags=re.S)
+            dig_rel = ""
+            if decision in ("DIG", "CANDIDATE"):
+                if finding.get("dig"):
+                    dig_rel = str(finding["dig"])
+                else:
+                    slug = slugify(finding.get("title", "finding"))
+                    base = f"dig/{sev}-{slug}"
+                    dig_rel = base
+                    n = 2
+                    while (ws / dig_rel).exists():
+                        dig_rel = f"{base}-{n}"
+                        n += 1
+            block = [
+                "<!-- TRIAGE -->",
+                f"Decision: {decision}",
+                f"Severity: {sev}",
+                f"Reason: {args.reason}",
+            ]
+            if decision == "CANDIDATE":
+                if args.primitive_proven:
+                    block.append(f"Primitive proven: {args.primitive_proven}")
+                if args.prerequisite:
+                    block.append(f"Unresolved prerequisite: {args.prerequisite}")
+                if args.p07_tests:
+                    block.append(f"P07 prerequisite-first tests: {args.p07_tests}")
+                if args.disproof_stop:
+                    block.append(f"Disproof stop condition: {args.disproof_stop}")
+                block.append(f"Validation constraint: {args.validation_constraint or 'NONE'}")
+            elif args.prerequisite:
                 block.append(f"Unresolved prerequisite: {args.prerequisite}")
-            if args.p07_tests:
-                block.append(f"P07 prerequisite-first tests: {args.p07_tests}")
-            if args.disproof_stop:
-                block.append(f"Disproof stop condition: {args.disproof_stop}")
-            block.append(f"Validation constraint: {args.validation_constraint or 'NONE'}")
-        elif args.prerequisite:
-            block.append(f"Unresolved prerequisite: {args.prerequisite}")
-        if dig_rel:
-            block.append(f"Dig path: {dig_rel}/v1/report.md")
-        if args.merged_into:
-            block.append(f"Merged into: {args.merged_into}")
-        block.append("<!-- /TRIAGE -->")
-        report.write_text("\n".join(block) + "\n\n" + text.lstrip(), encoding="utf-8")
-        finding["severity"] = sev
-        finding["triage"] = {
-            "decision": decision, "severity": sev, "reason": args.reason,
-            "prerequisite": args.prerequisite or "",
-            "primitive_proven": args.primitive_proven or "",
-            "p07_tests": args.p07_tests or "",
-            "disproof_stop": args.disproof_stop or "",
-            "validation_constraint": args.validation_constraint or "",
-            "merged_into": args.merged_into or "", "at": now(),
-        }
-        if decision in ("DIG", "CANDIDATE"):
-            dig = ws / dig_rel
-            (dig / "v1").mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(report, dig / "v1" / "report.md")
-            finding["dig"] = dig_rel
-            finding["status"] = "dig" if decision == "DIG" else "candidate"
-        elif decision == "NA":
-            dest_dir = ws / "reports" / "NA-DISPROVED"
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            dest = dest_dir / ("NA-" + report.name)
-            shutil.move(str(report), str(dest))
-            finding["status"] = "rejected"
-            finding["dig"] = ""
-            finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
-        elif decision == "MERGED":
-            new_name = "MERGED-" + report.name
-            dest = report.with_name(new_name)
-            report.rename(dest)
-            finding["status"] = "duplicate"
-            finding["dig"] = ""
-            finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
-        finding["updated_at"] = now()
-        write_jsonl(path, rows)
-        event(ws, "finding", "finding triaged", id=args.id, decision=decision,
-              severity=sev)
+            if dig_rel:
+                block.append(f"Dig path: {dig_rel}/v1/report.md")
+            if args.merged_into:
+                block.append(f"Merged into: {args.merged_into}")
+            block.append("<!-- /TRIAGE -->")
+            report.write_text("\n".join(block) + "\n\n" + text.lstrip(), encoding="utf-8")
+            finding["severity"] = sev
+            finding["triage"] = {
+                "decision": decision, "severity": sev, "reason": args.reason,
+                "prerequisite": args.prerequisite or "",
+                "primitive_proven": args.primitive_proven or "",
+                "p07_tests": args.p07_tests or "",
+                "disproof_stop": args.disproof_stop or "",
+                "validation_constraint": args.validation_constraint or "",
+                "merged_into": args.merged_into or "", "at": now(),
+            }
+            if decision in ("DIG", "CANDIDATE"):
+                dig = ws / dig_rel
+                (dig / "v1").mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(report, dig / "v1" / "report.md")
+                finding["dig"] = dig_rel
+                finding["status"] = "dig" if decision == "DIG" else "candidate"
+            elif decision == "NA":
+                dest_dir = ws / "reports" / "NA-DISPROVED"
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / ("NA-" + report.name)
+                shutil.move(str(report), str(dest))
+                finding["status"] = "rejected"
+                finding["dig"] = ""
+                finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
+            elif decision == "MERGED":
+                new_name = "MERGED-" + report.name
+                dest = report.with_name(new_name)
+                report.rename(dest)
+                finding["status"] = "duplicate"
+                finding["dig"] = ""
+                finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
+            finding["updated_at"] = now()
+            write_jsonl(path, rows)
+            event(ws, "finding", "finding triaged", id=args.id, decision=decision,
+                  severity=sev)
         print(f"triaged {args.id}: {decision} [{sev}]")
         return 0
     if args.finding_cmd == "gate":
@@ -1660,6 +1941,25 @@ HackerOne severity is evidence-based; include the CVSS 3.1 vector.
 State the CWE and CVSS 3.1 vector, and the platform severity that follows from
 the demonstrated impact.
 
+"""
+    if platform == "immunefi":
+        return """## Impact Category
+
+State the exact Immunefi impact category and the funds or state at risk.
+
+## Affected Code
+
+- Repository:
+- Commit:
+- File/function/line:
+
+## Vulnerability Details
+
+Root cause and the full attack path, including preconditions.
+
+## Recommendation
+
+Concrete fix, and any migration or monitoring step.
 """
     return ""
 
@@ -1763,51 +2063,75 @@ def cmd_report(args) -> int:
         return 0 if not errors else 3
     ensure_ws(ws)
     if args.report_cmd == "list":
+        findings_by_report = {}
+        for f in read_jsonl(ws / "blackboard" / "findings.jsonl"):
+            rel = f.get("report")
+            if rel:
+                findings_by_report[str((ws / rel).resolve())] = f
         for p in _report_files(ws):
+            if args.untriaged:
+                text = p.read_text(encoding="utf-8", errors="replace")
+                finding = findings_by_report.get(str(p.resolve()))
+                if "<!-- TRIAGE -->" in text or (finding and finding.get("triage")):
+                    continue
             print(p.relative_to(ws))
         return 0
     if args.report_cmd == "new":
-        findings = read_jsonl(ws / "blackboard" / "findings.jsonl")
-        finding = None
-        if args.finding:
-            finding = next((f for f in findings if f.get("id") == args.finding), None)
-            if not finding:
-                raise BfError(f"finding not found: {args.finding}")
-            existing_report = finding.get("report")
-            if existing_report and (ws / existing_report).is_file():
-                raise BfError(
-                    f"{finding['id']} already has a report: {existing_report} "
-                    "(edit it or use `hx report lint`)")
-        else:
-            if not (args.title and args.severity and args.asset):
-                raise BfError("provide --finding, or --title --severity --asset --class")
-            sev = args.severity.upper()
-            if sev not in SEVERITIES:
-                raise BfError(f"severity must be one of {SEVERITIES}")
-            fid = next_id(findings, "F")
-            finding = {"id": fid, "title": args.title, "severity": sev,
-                       "class": args.cls or "", "asset": args.asset,
-                       "status": "candidate", "report": "", "evidence": [],
-                       "dig": "", "created_at": now(), "updated_at": now()}
-            append_jsonl(ws / "blackboard" / "findings.jsonl", finding)
-        # Number against every report-like file, including MERGED-/NA- prefixes,
-        # so a renamed report's number is never reused.
-        reports_dir = ws / "reports"
-        existing = {p.name for p in reports_dir.glob("*REPORT-*.md")}
-        n = 1
-        while f"REPORT-{n:02d}.md" in existing:
-            n += 1
-        rel = f"reports/REPORT-{n:02d}.md"
-        path = ws / rel
-        path.write_text(_template(args.template or "generic", finding), encoding="utf-8")
-        # update finding record
-        all_rows = read_jsonl(ws / "blackboard" / "findings.jsonl")
-        for row in all_rows:
-            if row.get("id") == finding["id"]:
-                row["report"] = rel
-                row["updated_at"] = now()
-        write_jsonl(ws / "blackboard" / "findings.jsonl", all_rows)
-        event(ws, "report", "report created", path=rel, finding=finding["id"])
+        eng = ensure_ws(ws)
+        template = args.template
+        if not template:
+            candidate = str(eng.get("platform", "")).strip().lower()
+            template = candidate if candidate in SUPPORTED_TEMPLATES else "generic"
+        if template not in SUPPORTED_TEMPLATES:
+            raise BfError(f"unknown template: {template} "
+                          f"(known: {', '.join(SUPPORTED_TEMPLATES)})")
+        with workspace_lock(ws):
+            findings = read_jsonl(ws / "blackboard" / "findings.jsonl")
+            finding = None
+            if args.finding:
+                finding = next((f for f in findings if f.get("id") == args.finding), None)
+                if not finding:
+                    raise BfError(f"finding not found: {args.finding}")
+                existing_report = finding.get("report")
+                if existing_report and (ws / existing_report).is_file():
+                    raise BfError(
+                        f"{finding['id']} already has a report: {existing_report} "
+                        "(edit it or use `hx report lint`)")
+            else:
+                if not (args.title and args.severity and args.asset):
+                    raise BfError("provide --finding, or --title --severity --asset --class")
+                sev = args.severity.upper()
+                if sev not in SEVERITIES:
+                    raise BfError(f"severity must be one of {SEVERITIES}")
+                fid = next_id(findings, "F")
+                finding = {"id": fid, "title": args.title, "severity": sev,
+                           "class": args.cls or "", "asset": args.asset,
+                           "status": "candidate", "report": "", "evidence": [],
+                           "dig": "", "created_at": now(), "updated_at": now()}
+                append_jsonl(ws / "blackboard" / "findings.jsonl", finding)
+            # Number against every report-like file under reports/, including
+            # MERGED-/NA- prefixes and reports moved to NA-DISPROVED/, so a
+            # renamed or archived report's number is never reused.
+            reports_dir = ws / "reports"
+            used = set()
+            for p in reports_dir.rglob("*REPORT-*.md"):
+                m = re.search(r"REPORT-(\d+)\.md$", p.name)
+                if m:
+                    used.add(int(m.group(1)))
+            n = 1
+            while n in used:
+                n += 1
+            rel = f"reports/REPORT-{n:02d}.md"
+            path = ws / rel
+            path.write_text(_template(template, finding), encoding="utf-8")
+            # update finding record
+            all_rows = read_jsonl(ws / "blackboard" / "findings.jsonl")
+            for row in all_rows:
+                if row.get("id") == finding["id"]:
+                    row["report"] = rel
+                    row["updated_at"] = now()
+            write_jsonl(ws / "blackboard" / "findings.jsonl", all_rows)
+            event(ws, "report", "report created", path=rel, finding=finding["id"])
         print(f"created {rel} for {finding['id']}")
         print("fill every section; no placeholders in the final package")
         return 0
@@ -1975,6 +2299,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--allow")
     g.add_argument("--deny")
     sa.add_argument("--note", default="")
+    sr = ssub.add_parser("remove")
+    add_ws(sr)
+    gr = sr.add_mutually_exclusive_group(required=True)
+    gr.add_argument("--allow")
+    gr.add_argument("--deny")
     sl = ssub.add_parser("list")
     add_ws(sl)
     sc = ssub.add_parser("check")
@@ -2105,6 +2434,8 @@ def build_parser() -> argparse.ArgumentParser:
     oa.add_argument("--status", type=int, default=0)
     oa.add_argument("--source", default="")
     oa.add_argument("--shape", default="")
+    oa.add_argument("--surface", default="",
+                    help="comma-separated surface override; repeatable in spirit")
     ol = osub.add_parser("list")
     add_ws(ol)
     ol.add_argument("--host", default="")
@@ -2129,7 +2460,7 @@ def build_parser() -> argparse.ArgumentParser:
     cs_.add_argument("--host", default="")
     cs_.add_argument("--identity", default="")
     cs_.add_argument("--verdict", required=True,
-                     choices=sorted(TERMINAL_VERDICTS))
+                     choices=sorted(VERDICTS))
     cs_.add_argument("--evidence", default="")
     cs_.add_argument("--note", default="")
     cl_ = csub.add_parser("list")
@@ -2141,6 +2472,8 @@ def build_parser() -> argparse.ArgumentParser:
     cm = csub.add_parser("matrix")
     add_ws(cm)
     cm.add_argument("--out", default="")
+    cm.add_argument("--limit", type=int, default=0,
+                    help="max operations to show (0 = all)")
     cv.set_defaults(func=cmd_coverage)
 
     fp = sub.add_parser("finding")
@@ -2198,10 +2531,11 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--severity", default="")
     rn.add_argument("--class", dest="cls", default="")
     rn.add_argument("--asset", default="")
-    rn.add_argument("--template", default="generic",
-                    choices=["generic", "hackerone", "bugcrowd", "intigriti"])
+    rn.add_argument("--template", default=None,
+                    choices=list(SUPPORTED_TEMPLATES))
     rl = rsub.add_parser("list")
     add_ws(rl)
+    rl.add_argument("--untriaged", action="store_true")
     rlint = rsub.add_parser("lint")
     add_ws(rlint)
     rlint.add_argument("path")

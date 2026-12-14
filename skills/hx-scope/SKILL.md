@@ -17,6 +17,7 @@ Read `references/scope.md` for the full contract. The short version:
    ```bash
    hx scope add --allow '*.example.com' --note 'program brief'
    hx scope add --deny 'admin.example.com' --note 'exclusion'
+   hx scope remove --allow 'old.example.com'
    ```
 
 3. Check every host before touching it:
@@ -25,8 +26,8 @@ Read `references/scope.md` for the full contract. The short version:
    hx scope check https://app.example.com || exit 2
    ```
 
-4. Keep `SCOPE.md` in sync. If the brief changes, update the rules and re-check
-   every host discovered since.
+4. `hx scope add/remove` keeps `SCOPE.md` in sync. If the brief changes, update
+   the rules and re-check every host discovered since.
 
 Deny wins. No allow match means no authorization. Discovery never expands scope.
 Third-party services are not in scope because the app calls them. A first-party

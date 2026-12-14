@@ -5,8 +5,15 @@ for the sweep; the goal cycles go deep on what looks promising.
 
 ## Class keys and surface eligibility
 
-A class is eligible for an operation when the operation's inferred surface is in
-the class's surface set. A `-` cell is not applicable; an empty cell is untested.
+An operation can have several surfaces at once: `/v1/documents/123` is `api` and
+`upload`, `/v1/orders/456` is `api` and `payment`, `/graphql` is `graphql` and
+`api`. A class is eligible when **any** of the operation's surfaces is in the
+class's set. This keeps access control and injection eligible on the endpoints
+where IDOR and SQLi actually live. A `-` cell means no surface applies; an empty
+cell is untested.
+
+Override inference with `hx op add --surface <list>` when the URL is misleading
+(for example, an apex page that is really a `host` surface).
 
 | Class key | Label | Eligible surfaces | Primary reference |
 |---|---|---|---|
@@ -18,7 +25,7 @@ the class's surface set. A `-` cell is not applicable; an empty cell is untested
 | `host-header` | Host header injection | html, api | `hunt-host-header` |
 | `cache` | Cache poisoning / deception | html, api | `hunt-cache-poison` |
 | `smuggling` | HTTP request smuggling | api | `hunt-http-smuggling` |
-| `auth-bypass` | Auth bypass | auth, api, admin | `hunt-auth-bypass` |
+| `auth-bypass` | Auth bypass | auth, api, admin, payment, graphql | `hunt-auth-bypass` |
 | `session` | Session management | auth, api | `hunt-session` |
 | `mfa` | MFA bypass | auth | `hunt-mfa-bypass` |
 | `ato` | Account takeover | auth, api | `hunt-ato` |
@@ -26,7 +33,7 @@ the class's surface set. A `-` cell is not applicable; an empty cell is untested
 | `oauth` | OAuth / OIDC | auth | `hunt-oauth` |
 | `saml` | SAML / SSO | auth | `hunt-saml` |
 | `jwt` | JWT crypto | api, auth | `hunt-jwt-crypto` |
-| `access-control` | Access control / IDOR | api, admin, html | `hunt-idor` |
+| `access-control` | Access control / IDOR | api, admin, html, payment, upload, graphql | `hunt-idor` |
 | `mass-assignment` | Mass assignment | api | `hunt-api-misconfig` |
 | `api-misconfig` | API misconfiguration | api | `hunt-api-misconfig` |
 | `graphql` | GraphQL | graphql | `hunt-graphql`, `hunt-fintech-graphql` |
@@ -68,6 +75,7 @@ coverage row, but do not silently change the matrix.
 | `websocket` | scheme `ws`/`wss`, or path has `socket.io`/`websocket` |
 | `payment` | path has `pay`, `checkout`, `billing`, `subscription`, `invoice`, `coupon`, `cart`, `order`, `refund`, `wallet`, `transfer` |
 | `api` | path has `/api/`, `/vN/`, or the host starts with `api.` |
+| `redirect` | path or query has `redirect`, `next=`, `return=`, `returnurl`, `callback`, `continue=`, `url=` |
 | `html` | everything else dynamic |
 | `host` | a host asset with no operation |
 | `service` | cloud/service asset |

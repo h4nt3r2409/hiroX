@@ -16,6 +16,11 @@ exhaustive wildcard inventory.
 - No `reports/` or `dig/` writes.
 - Record what you could not do as `blocked`, not as `tested`.
 
+> **Shell portability.** The snippets below assume bash (WSL, Git Bash, or a
+> POSIX host). On Windows PowerShell, translate them with the `hx` equivalents
+> where one exists (`hx status`, `hx brief`), and keep the same file names under
+> `raw/` if you script the rest in PowerShell or Python.
+
 ## 1. Initialize and stamp the phase
 
 If the workspace does not exist:

@@ -27,7 +27,8 @@ The orchestrator coordinates. One worker owns one finding end to end.
 ```bash
 hx phase start p07
 hx finding list
-find dig -maxdepth 2 -type d | sort
+hx finding list --status dig
+hx finding list --status candidate
 ```
 
 A unit of work is `dig/<SEVERITY>-<slug>/` with a `v1/report.md` and a
@@ -178,13 +179,23 @@ inputs, capture steps, expected result, cleanup.
 `v2/ESCALATION-LOG.md`: the origin provenance (from v1), every angle with its
 verdict and evidence, the severity history, and any claim you removed.
 
-Update the finding:
+Update the finding, then rename the folder if the proven severity changed. Do
+both in one step so the blackboard never points at a moved folder:
 
 ```bash
+# If severity did not change:
+hx finding status F-001 --status validated
+
+# If severity changed (e.g. MEDIUM -> HIGH):
+OLD=dig/MEDIUM-<slug>
+NEW=dig/HIGH-<slug>
+mv "$OLD" "$NEW"
+hx finding update F-001 --severity HIGH --dig "$NEW"
 hx finding status F-001 --status validated
 ```
 
-Rename the folder to the final proven severity if it changed.
+A bare `mv` without `hx finding update` leaves a dangling `dig` path and fails
+`hx validate`, `gate_p07`, `gate_p09`, and `gate_p10`.
 
 ## 9. Severity and submission floor
 

@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: hiroX
   version: "1.0.0"
-  homepage: https://github.com/your-org/hirox
+  homepage: https://github.com/h4nt3r2409/hiroX
 ---
 
 # hiroX core contract

@@ -106,15 +106,12 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("api2.acme.com", out)
 
     def test_candidate_triage_fields(self):
-        run("--workspace", self.ws, "report", "new",
-            "--title", "Cross-tenant read needs identifier", "--severity",
-            "MEDIUM", "--class", "access-control", "--asset",
-            "https://api.acme.com/v1/documents/{id}")
-        run("--workspace", self.ws, "finding", "add",
-            "--title", "Cross-tenant read needs identifier", "--severity",
-            "MEDIUM", "--class", "access-control", "--asset",
-            "https://api.acme.com/v1/documents/{id}",
-            "--report", "reports/REPORT-01.md")
+        # `report new --title` creates F-001 and points it at REPORT-01.
+        code, out, err = run("--workspace", self.ws, "report", "new",
+                             "--title", "Cross-tenant read needs identifier",
+                             "--severity", "MEDIUM", "--class", "access-control",
+                             "--asset", "https://api.acme.com/v1/documents/{id}")
+        self.assertEqual(code, 0, err)
         code, out, err = run("--workspace", self.ws, "finding", "triage",
                              "F-001", "--decision", "CANDIDATE",
                              "--severity", "MEDIUM", "--reason", "primitive proven",
@@ -185,13 +182,7 @@ CWE-639
         code, out, _ = run("--workspace", self.ws, "report", "lint",
                            str(report))
         self.assertEqual(code, 0, out)
-        # create the finding, then triage
-        code, _, _ = run("--workspace", self.ws, "finding", "add",
-                         "--title", "Cross-tenant document read",
-                         "--severity", "HIGH", "--class", "access-control",
-                         "--asset", "https://api.acme.com/v1/documents/{id}",
-                         "--report", "reports/REPORT-01.md")
-        self.assertEqual(code, 0)
+        # `report new` already created F-001 and linked it to REPORT-01.
         code, out, err = run("--workspace", self.ws, "finding", "triage",
                              "F-001", "--decision", "DIG", "--severity", "HIGH",
                              "--reason", "Concrete cross-tenant read")
@@ -256,6 +247,292 @@ CWE-639
         # check must no longer be the failure.
         fails = hx.gate_p09(self.ws)
         self.assertFalse(any("missing" in f and "P09" in f for f in fails))
+
+    # ---------------- P0-1: URL-prefix scope boundaries ----------------
+
+    def test_url_prefix_denies_host_suffix_and_scheme(self):
+        # A fresh workspace with no host-level rule, so only the URL rule can match.
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "https://acme.com")
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://acme.com/x")[0], 0)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://acme.com.evil.com/x")[0], 2)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "http://acme.com/x")[0], 2)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://acme.com:8443/x")[0], 2)
+
+    def test_url_prefix_denies_path_boundary_sibling(self):
+        run("--workspace", self.ws, "scope", "add", "--allow",
+            "https://app.other.test/app")
+        self.assertEqual(run("--workspace", self.ws, "scope", "check",
+                             "https://app.other.test/app")[0], 0)
+        self.assertEqual(run("--workspace", self.ws, "scope", "check",
+                             "https://app.other.test/app/settings")[0], 0)
+        self.assertEqual(run("--workspace", self.ws, "scope", "check",
+                             "https://app.other.test/app-admin")[0], 2)
+        self.assertEqual(run("--workspace", self.ws, "scope", "check",
+                             "https://app.other.test/app/../admin")[0], 2)
+
+    def test_init_target_url_stores_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            code, _, err = run("--workspace", ws, "init", "--name", "x",
+                               "--target", "https://acme.com")
+            self.assertEqual(code, 0, err)
+            eng = json.loads((ws / "engagement.json").read_text())
+            self.assertEqual(eng["target_norm"], "acme.com")
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "acme.com")[0], 0)
+
+    # ---------------- P0-2: scope remove + SCOPE.md sync ----------------
+
+    def test_scope_remove_and_md_sync(self):
+        run("--workspace", self.ws, "scope", "add", "--allow", "api.acme.com")
+        md = (self.ws / "SCOPE.md").read_text()
+        self.assertIn("api.acme.com", md)
+        code, _, _ = run("--workspace", self.ws, "scope", "remove",
+                         "--allow", "api.acme.com")
+        self.assertEqual(code, 0)
+        md = (self.ws / "SCOPE.md").read_text()
+        self.assertNotIn("api.acme.com", md)
+        eng = json.loads((self.ws / "engagement.json").read_text())
+        pats = [r["pattern"] for r in eng["scope"]["allow"]]
+        self.assertNotIn("api.acme.com", pats)
+        # Removing a rule that is not present fails cleanly.
+        code, _, _ = run("--workspace", self.ws, "scope", "remove",
+                         "--allow", "api.acme.com")
+        self.assertEqual(code, 4)
+
+    # ---------------- P0-3: concurrent writers ----------------
+
+    def test_concurrent_writes_do_not_duplicate_ids(self):
+        import threading
+        errors = []
+
+        def work(i):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code, _, err = run("--workspace", self.ws, "coverage", "set",
+                                       "--class", "xss", "--shape", f"/p{i}",
+                                       "--host", "api.acme.com",
+                                       "--verdict", "tested", "--evidence", "raw/x")
+                if code != 0:
+                    errors.append(err)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc))
+
+        # redirect_stdout is process-global; keep the whole run covered so
+        # worker prints cannot leak into the test report.
+        with contextlib.redirect_stdout(io.StringIO()):
+            threads = [threading.Thread(target=work, args=(i,)) for i in range(12)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        rows = [json.loads(line) for line in
+                (self.ws / "blackboard" / "coverage.jsonl").read_text().splitlines()
+                if line.strip()]
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(len({r["id"] for r in rows}), 12)
+        code, _, _ = run("--workspace", self.ws, "validate")
+        self.assertEqual(code, 0)
+
+    def test_intent_claim_is_exclusive(self):
+        run("--workspace", self.ws, "intent", "add", "--title", "t",
+            "--class", "xss", "--risk", "low")
+        code, _, _ = run("--workspace", self.ws, "intent", "claim", "I-001",
+                         "--owner", "w1")
+        self.assertEqual(code, 0)
+        code, _, err = run("--workspace", self.ws, "intent", "claim", "I-001",
+                           "--owner", "w2")
+        self.assertEqual(code, 4)
+        self.assertIn("already claimed", err)
+
+    def test_concurrent_finding_add_does_not_duplicate_ids(self):
+        import threading
+        errors = []
+
+        def work(i):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code, _, err = run("--workspace", self.ws, "finding", "add",
+                                       "--title", f"F{i}", "--severity", "HIGH",
+                                       "--class", "xss",
+                                       "--asset", "https://acme.com/")
+                if code != 0:
+                    errors.append(err)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            threads = [threading.Thread(target=work, args=(i,)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        rows = [json.loads(line) for line in
+                (self.ws / "blackboard" / "findings.jsonl").read_text().splitlines()
+                if line.strip()]
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(len({r["id"] for r in rows}), 8)
+        code, _, _ = run("--workspace", self.ws, "validate")
+        self.assertEqual(code, 0)
+
+    # ---------------- P0-4: multi-surface eligibility ----------------
+
+    def test_idor_endpoints_are_eligible_for_access_control(self):
+        for url in ("https://api.acme.com/v1/documents/123",
+                    "https://api.acme.com/v1/orders/456",
+                    "https://api.acme.com/graphql"):
+            run("--workspace", self.ws, "op", "add", "--method", "GET",
+                "--url", url, "--auth", "user_a")
+        gaps = hx.coverage_gaps(self.ws)
+        ac_cells = {c["shape"] for c in gaps["strict_cells"]
+                    if c["class"] == "access-control"}
+        self.assertIn("/v1/documents/{id}", ac_cells)
+        self.assertIn("/v1/orders/{id}", ac_cells)
+        self.assertIn("/graphql", ac_cells)
+
+    def test_partial_verdict_does_not_close_gap(self):
+        run("--workspace", self.ws, "op", "add", "--method", "GET",
+            "--url", "https://api.acme.com/v1/things/1", "--auth", "user_a")
+        run("--workspace", self.ws, "coverage", "set", "--class", "access-control",
+            "--shape", "/v1/things/{id}", "--host", "api.acme.com",
+            "--identity", "user_a", "--verdict", "partial", "--evidence", "raw/x")
+        gaps = hx.coverage_gaps(self.ws)
+        self.assertIn("access-control", gaps["class_gaps"])
+        self.assertTrue(gaps["untested_ops"])
+
+    def test_surface_override_and_matrix_limit(self):
+        code, out, _ = run("--workspace", self.ws, "op", "add", "--method", "GET",
+                           "--url", "https://acme.com/", "--surface", "host")
+        self.assertEqual(code, 0)
+        self.assertIn("host", out)
+        gaps = hx.coverage_gaps(self.ws)
+        # A host-only surface makes infra/subdomain classes eligible.
+        host_cells = {c["class"] for c in gaps["strict_cells"]}
+        self.assertIn("infra", host_cells)
+        for i in range(25):
+            run("--workspace", self.ws, "op", "add", "--method", "GET",
+                "--url", f"https://api.acme.com/p{i}")
+        out_path = self.ws / "hunt" / "matrix.md"
+        run("--workspace", self.ws, "coverage", "matrix", "--out", str(out_path))
+        text = out_path.read_text()
+        # 26 ops: no silent truncation and a visible header count.
+        self.assertIn("/p24", text)
+
+    # ---------------- P1-1: untriaged queue ----------------
+
+    def test_untriaged_queue_empties_after_triage(self):
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        run("--workspace", self.ws, "report", "new", "--title", "B", "--severity",
+            "MEDIUM", "--class", "xss", "--asset", "https://acme.com/")
+        code, out, _ = run("--workspace", self.ws, "report", "list", "--untriaged")
+        self.assertEqual(code, 0)
+        self.assertIn("REPORT-01.md", out)
+        self.assertIn("REPORT-02.md", out)
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "DIG", "--severity", "HIGH", "--reason", "ok")
+        run("--workspace", self.ws, "finding", "triage", "F-002", "--decision",
+            "CANDIDATE", "--severity", "MEDIUM", "--reason", "ok")
+        code, out, _ = run("--workspace", self.ws, "report", "list", "--untriaged")
+        self.assertEqual(code, 0)
+        self.assertNotIn("REPORT-01.md", out)
+        self.assertNotIn("REPORT-02.md", out)
+        self.assertEqual(hx.gate_p06(self.ws), [])
+
+    # ---------------- P1-2: report numbering after rename/archive ----------------
+
+    def test_report_numbering_not_reused_after_rename_or_archive(self):
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        run("--workspace", self.ws, "report", "new", "--title", "B", "--severity",
+            "MEDIUM", "--class", "xss", "--asset", "https://acme.com/")
+        # NA moves REPORT-01 into NA-DISPROVED/; MERGED renames REPORT-02.
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "NA", "--severity", "LOW", "--reason", "low impact")
+        run("--workspace", self.ws, "finding", "triage", "F-002", "--decision",
+            "MERGED", "--severity", "MEDIUM", "--reason", "dup",
+            "--merged-into", "reports/REPORT-01.md")
+        code, out, _ = run("--workspace", self.ws, "report", "new", "--title", "C",
+                           "--severity", "HIGH", "--class", "xss",
+                           "--asset", "https://acme.com/")
+        self.assertEqual(code, 0)
+        self.assertIn("REPORT-03.md", out)
+
+    # ---------------- P1-3: platform template ----------------
+
+    def test_report_template_defaults_to_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "acme.com",
+                "--platform", "bugcrowd")
+            run("--workspace", ws, "scope", "add", "--allow", "*.acme.com")
+            code, out, _ = run("--workspace", ws, "report", "new", "--title", "T",
+                               "--severity", "HIGH", "--class", "xss",
+                               "--asset", "https://acme.com/")
+            self.assertEqual(code, 0)
+            text = (ws / "reports" / "REPORT-01.md").read_text()
+            self.assertIn("## VRT", text)
+            code, _, _ = run("--workspace", ws, "report", "new",
+                             "--title", "U", "--severity", "HIGH", "--class", "xss",
+                             "--asset", "https://acme.com/", "--template", "immunefi")
+            self.assertEqual(code, 0)
+            text = (ws / "reports" / "REPORT-02.md").read_text()
+            self.assertIn("## Impact Category", text)
+
+    def test_duplicate_finding_report_ownership_rejected(self):
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        code, _, err = run("--workspace", self.ws, "finding", "add", "--title", "B",
+                           "--severity", "HIGH", "--class", "xss",
+                           "--asset", "https://acme.com/",
+                           "--report", "reports/REPORT-01.md")
+        # `finding add` is allowed to record provenance, but `report new` must not
+        # create a second report for the same finding.
+        self.assertEqual(code, 0, err)
+        code, _, err = run("--workspace", self.ws, "report", "new",
+                           "--finding", "F-001")
+        self.assertEqual(code, 4)
+        self.assertIn("already has a report", err)
+
+    # ---------------- P1-5: lint regressions ----------------
+
+    def _filled_report(self, extra: str = "") -> Path:
+        report = self.ws / "reports" / "REPORT-09.md"
+        report.write_text("# T\n\n## Summary\nS\n\n## Affected Asset\nA\n\n"
+                          "## Severity\n\nHIGH\n\n## Prerequisites\n- a\n\n"
+                          "## Steps to Reproduce\n1. x\n\n## Proof of Concept\np\n\n"
+                          "## Evidence\n- `evidence/01.txt`\n\n## Impact\nI\n\n"
+                          "## Remediation\nR\n\n## References\nCWE-1\n" + extra,
+                          encoding="utf-8")
+        (self.ws / "reports" / "evidence").mkdir(parents=True, exist_ok=True)
+        (self.ws / "reports" / "evidence" / "01.txt").write_text("x")
+        return report
+
+    def test_lint_reports_jwt_and_later_authorization(self):
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"
+        report = self._filled_report(
+            f"\n- token {jwt}\n- Authorization: Bearer abcdef\n")
+        errors, _ = hx._lint_report(report, self.ws)
+        self.assertTrue(any("JWT" in e for e in errors))
+        self.assertTrue(any("unredacted" in e for e in errors))
+
+    def test_lint_rejects_remote_only_evidence(self):
+        report = self._filled_report()
+        (self.ws / "reports" / "evidence" / "01.txt").unlink()
+        text = report.read_text().replace("`evidence/01.txt`", "")
+        text += "\n![x](https://example.com/fake.png)\n"
+        report.write_text(text, encoding="utf-8")
+        errors, _ = hx._lint_report(report, self.ws)
+        self.assertTrue(any("local evidence" in e for e in errors))
 
     def test_shape_keeps_query_param_names(self):
         self.assertEqual(

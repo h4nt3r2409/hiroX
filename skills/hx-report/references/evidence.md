@@ -59,23 +59,102 @@ requires another user's data, take the smallest excerpt and redact the rest.
 
 ## HAR files
 
-Do not attach a raw HAR. Sanitize it:
+Do not attach a raw HAR. Sanitize it with the script below. It redacts
+credentials in headers, request/response cookies, and sensitive query, form, and
+JSON parameter names.
+
+Save as `sanitize-har.py`, then run:
 
 ```bash
-python - <<'PY'
-import json, sys
-src, dst = sys.argv[1], sys.argv[2]
-data = json.load(open(src, encoding="utf-8"))
-for entry in data.get("log", {}).get("entries", []):
-    for h in entry.get("request", {}).get("headers", []):
-        if h.get("name", "").lower() in ("cookie", "authorization", "set-cookie"):
-            h["value"] = "[REDACTED]"
-    for h in entry.get("response", {}).get("headers", []):
-        if h.get("name", "").lower() in ("set-cookie",):
-            h["value"] = "[REDACTED]"
-json.dump(data, open(dst, "w", encoding="utf-8"), indent=2)
-PY
+python sanitize-har.py input.har output.har
 ```
+
+```python
+#!/usr/bin/env python3
+"""Redact secrets from a HAR before attaching it to a report."""
+import json
+import sys
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+
+SENSITIVE_HEADERS = {
+    "cookie", "set-cookie", "authorization", "proxy-authorization",
+    "x-api-key", "x-auth-token", "x-csrf-token", "x-xsrf-token",
+}
+SENSITIVE_PARAMS = {
+    "password", "passwd", "pwd", "token", "secret", "api_key", "apikey",
+    "access_token", "refresh_token", "id_token", "session", "sessionid",
+    "auth", "code", "otp", "mfa", "csrf", "xsrf",
+}
+REDACTED = "[REDACTED]"
+
+
+def scrub_headers(items):
+    for h in items or []:
+        if str(h.get("name", "")).lower() in SENSITIVE_HEADERS:
+            h["value"] = REDACTED
+
+
+def scrub_params(items):
+    for p in items or []:
+        if str(p.get("name", "")).lower() in SENSITIVE_PARAMS:
+            p["value"] = REDACTED
+
+
+def scrub_url(url):
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    scrubbed = [(k, REDACTED if k.lower() in SENSITIVE_PARAMS else v)
+                for k, v in query]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path,
+                       urlencode(scrubbed), parts.fragment))
+
+
+def scrub_json(value):
+    if isinstance(value, dict):
+        return {k: (REDACTED if k.lower() in SENSITIVE_PARAMS
+                    else scrub_json(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub_json(v) for v in value]
+    return value
+
+
+def main(src, dst):
+    with open(src, encoding="utf-8") as fh:
+        data = json.load(fh)
+    for entry in data.get("log", {}).get("entries", []):
+        req = entry.get("request", {})
+        res = entry.get("response", {})
+        scrub_headers(req.get("headers", []))
+        scrub_headers(res.get("headers", []))
+        scrub_params(req.get("queryString", []))
+        scrub_params(req.get("cookies", []))
+        scrub_params(res.get("cookies", []))
+        if req.get("url"):
+            req["url"] = scrub_url(req["url"])
+        post = req.get("postData", {}) or {}
+        scrub_params(post.get("params", []))
+        if "text" in post and post.get("mimeType", "").startswith("application/json"):
+            try:
+                post["text"] = json.dumps(scrub_json(json.loads(post["text"])))
+            except json.JSONDecodeError:
+                pass
+    with open(dst, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    print(f"wrote {dst}; inspect request.postData and response.content by hand")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: python sanitize-har.py input.har output.har")
+    main(sys.argv[1], sys.argv[2])
+```
+
+The script cannot know every sensitive field. Before attaching the output, open
+it and inspect `request.postData.text` and `response.content.text` for names,
+emails, tokens, or credentials it did not catch.
 
 Prefer a small request/response pair over a HAR. A HAR is bulky and leaks more
 than the proof needs.

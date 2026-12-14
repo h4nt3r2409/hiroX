@@ -50,6 +50,12 @@ class InstallError(Exception):
 
 
 def parse_frontmatter(text: str) -> dict:
+    """Parse top-level YAML frontmatter keys.
+
+    Only 0-indent keys are captured, so nested `metadata:` blocks cannot
+    overwrite a top-level key. A `>` or `|` block scalar is folded into one
+    string.
+    """
     if not text.startswith("---"):
         return {}
     parts = text.split("---", 2)
@@ -57,12 +63,29 @@ def parse_frontmatter(text: str) -> dict:
         return {}
     body = parts[1]
     meta: dict[str, str] = {}
-    for line in body.splitlines():
+    lines = body.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if ":" in line:
-            key, value = line.split(":", 1)
-            meta[key.strip()] = value.strip().strip('"').strip("'")
+        if line[0] in (" ", "\t") or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if value in (">", "|", ">-", "|-", ">+", "|+"):
+            block = []
+            while i < len(lines) and (not lines[i].strip()
+                                      or lines[i][0] in (" ", "\t")):
+                block.append(lines[i].strip())
+                i += 1
+            sep = " " if value.startswith(">") else "\n"
+            value = sep.join(x for x in block if x)
+            meta[key] = value
+            continue
+        meta[key] = value.strip('"').strip("'")
     return meta
 
 
@@ -132,12 +155,22 @@ def install_cli(link: bool, dry_run: bool, log: list[str]) -> None:
         log.append("warning: scripts/hx.py missing; CLI not installed")
         return
     if dry_run:
-        log.append(f"would install CLI: {hx_py} -> {bin_dir / 'hx'}")
+        log.append(f"would install CLI: {hx_py} -> {bin_dir / 'hx'} "
+                   f"({'link' if link else 'copy'})")
         return
     bin_dir.mkdir(parents=True, exist_ok=True)
     lib_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(hx_py, lib_dir / "hx.py")
     hx_path = lib_dir / "hx.py"
+    if hx_path.exists() or hx_path.is_symlink():
+        hx_path.unlink()
+    if link:
+        try:
+            os.symlink(hx_py, hx_path)
+        except OSError as exc:
+            log.append(f"CLI link failed ({exc}); copying instead")
+            shutil.copy2(hx_py, hx_path)
+    else:
+        shutil.copy2(hx_py, hx_path)
     posix = bin_dir / "hx"
     posix.write_text(
         "#!/bin/sh\n"
@@ -159,6 +192,33 @@ def install_cli(link: bool, dry_run: bool, log: list[str]) -> None:
     )
     log.append(f"installed CLI: {posix} and {cmd}")
     log.append(f"add to PATH: {bin_dir}")
+
+
+COMMANDS = ROOT / "commands"
+
+
+def install_commands(target: str, scope: str, project: Path, force: bool,
+                     dry_run: bool, log: list[str]) -> int:
+    """Install Claude Code slash commands into <root>/commands/."""
+    if target != "claude" or not COMMANDS.is_dir():
+        return 0
+    base = (Path.home() / ".claude") if scope == "user" else (project / ".claude")
+    dest_root = base / "commands"
+    installed = 0
+    for src in sorted(COMMANDS.glob("*.md")):
+        dest = dest_root / src.name
+        if dest.exists() and not force:
+            log.append(f"skip existing command: {dest} (use --force)")
+            continue
+        if dry_run:
+            log.append(f"would install command: {src.name} -> {dest}")
+            installed += 1
+            continue
+        dest_root.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+        log.append(f"installed command: {src.name} -> {dest}")
+        installed += 1
+    return installed
 
 
 def install_refs(dry_run: bool, log: list[str]) -> None:
@@ -231,6 +291,10 @@ def main() -> int:
                 skill, dest_root, args.link, args.force, args.dry_run, log)
             if result in ("installed", "would"):
                 installed += 1
+        n_cmd = install_commands(target, args.scope, project, args.force,
+                                 args.dry_run, log)
+        if n_cmd:
+            installed += n_cmd
         if target == "hermes" and args.scope == "user":
             log.append("Hermes: ensure ~/.hermes/skills is enabled in config.yaml "
                        "(skills.external_dirs can add other roots)")
