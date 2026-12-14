@@ -384,6 +384,137 @@ CWE-639
         code, _, _ = run("--workspace", self.ws, "validate")
         self.assertEqual(code, 0)
 
+    # ---------------- audit round 2: scope encodings / schemes ----------------
+
+    def test_scope_denies_encoded_path_escapes(self):
+        run("--workspace", self.ws, "scope", "add", "--allow",
+            "https://app.other.test/app")
+        for target in ("https://app.other.test/app/%2e%2e/admin",
+                       "https://app.other.test/app/..%2fadmin",
+                       "https://app.other.test/app/..;/admin",
+                       "https://app.other.test/app/%2e%2e%2fadmin"):
+            self.assertEqual(run("--workspace", self.ws, "scope", "check",
+                                 target)[0], 2, target)
+
+    def test_scope_websocket_default_port(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "wss://acme.com/ws")
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "wss://acme.com:443/ws")[0], 0)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "wss://acme.com:80/ws")[0], 2)
+
+    def test_coverage_scheme_must_match_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "http://acme.com/app")
+            run("--workspace", ws, "op", "add", "--method", "GET",
+                "--url", "https://acme.com/app/x")
+            code, _, _ = run("--workspace", ws, "coverage", "set",
+                             "--class", "xss", "--shape", "/app/x",
+                             "--host", "acme.com", "--verdict", "tested",
+                             "--evidence", "raw/x")
+            self.assertEqual(code, 2)
+
+    def test_coverage_requires_host_or_operation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "https://acme.com/app")
+            code, _, err = run("--workspace", ws, "coverage", "set",
+                               "--class", "access-control",
+                               "--shape", "/admin/users/{id}",
+                               "--verdict", "tested", "--evidence", "raw/none")
+            self.assertEqual(code, 4)
+            self.assertIn("--host", err)
+
+    def test_legacy_freeform_surface_does_not_break_reads(self):
+        run("--workspace", self.ws, "op", "add", "--method", "GET",
+            "--url", "https://api.acme.com/settings/profile")
+        path = self.ws / "blackboard" / "operations.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        rows[0]["surface"] = "profile"
+        rows[0].pop("surfaces", None)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        for cmd in (("status",), ("brief",), ("next",), ("op", "list"),
+                    ("coverage", "gaps")):
+            code, _, err = run("--workspace", self.ws, *cmd)
+            self.assertEqual(code, 0, f"{cmd}: {err}")
+
+    def test_triage_na_rerun_is_idempotent(self):
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "LOW", "--class", "xss", "--asset", "https://acme.com/")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "NA", "--severity", "LOW", "--reason", "low")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "NA", "--severity", "LOW", "--reason", "low")
+        names = [p.name for p in (self.ws / "reports" / "NA-DISPROVED").iterdir()]
+        self.assertEqual(names, ["NA-REPORT-01.md"])
+
+    def test_report_new_creates_reports_dir(self):
+        import shutil as _shutil
+        _shutil.rmtree(self.ws / "reports")
+        code, out, err = run("--workspace", self.ws, "report", "new",
+                             "--title", "A", "--severity", "HIGH",
+                             "--class", "xss", "--asset", "https://acme.com/")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.ws / "reports" / "REPORT-01.md").is_file())
+
+    def test_lock_timeout_with_stale_lock(self):
+        import time as _time
+        lock = self.ws / "blackboard" / ".lock"
+        lock.write_text("other-owner", encoding="ascii")
+        old = _time.time() - 3600
+        os.utime(lock, (old, old))
+        # A stale lock is reclaimed immediately, not spun on.
+        with hx.workspace_lock(self.ws, timeout=1):
+            self.assertTrue(lock.exists())
+
+    def test_lock_deadline_and_ownership(self):
+        import time as _time
+        lock = self.ws / "blackboard" / ".lock"
+        # A fresh held lock must time out, not spin forever.
+        lock.write_text("held-by-other", encoding="ascii")
+        start = _time.monotonic()
+        with self.assertRaises(hx.BfError):
+            with hx.workspace_lock(self.ws, timeout=0.5):
+                pass
+        self.assertLess(_time.monotonic() - start, 3.0)
+        # Release only deletes the lock while it is still ours.
+        lock.unlink()
+        with hx.workspace_lock(self.ws, timeout=1):
+            lock.write_text("replacement-owner", encoding="ascii")
+        self.assertTrue(lock.exists())
+        self.assertEqual(lock.read_text(encoding="ascii"), "replacement-owner")
+        lock.unlink()
+
+    def test_atomic_write_reports_busy_target(self):
+        from unittest import mock
+        goals = self.ws / "blackboard" / "goals.json"
+        real_replace = os.replace
+        calls = {"n": 0}
+
+        def flaky(src, dst):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError("busy")
+            return real_replace(src, dst)
+
+        with mock.patch.object(hx.os, "replace", side_effect=flaky):
+            code, _, err = run("--workspace", self.ws, "goal", "add", "x")
+        self.assertEqual(code, 0, err)  # bounded retry succeeds
+
+        def always_busy(src, dst):
+            raise PermissionError("busy")
+
+        with mock.patch.object(hx.os, "replace", side_effect=always_busy):
+            code, _, err = run("--workspace", self.ws, "goal", "add", "y")
+        self.assertEqual(code, 4)
+        self.assertIn("open in another process", err)
+
     # ---------------- P0-4: multi-surface eligibility ----------------
 
     def test_idor_endpoints_are_eligible_for_access_control(self):

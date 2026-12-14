@@ -25,6 +25,7 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.parse
 from urllib.parse import parse_qsl, urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
@@ -211,7 +212,22 @@ def _atomic_write(path: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
+        try:
+            os.replace(tmp_name, path)
+        except PermissionError:
+            # Windows: a reader holding the target open blocks the replace.
+            # Brief retry, then a clean error instead of a traceback.
+            for _ in range(20):
+                time.sleep(0.05)
+                try:
+                    os.replace(tmp_name, path)
+                    break
+                except PermissionError:
+                    continue
+            else:
+                raise BfError(
+                    f"could not replace {path}: it is open in another process "
+                    "(close it and retry)", 4)
     except BaseException:
         try:
             os.unlink(tmp_name)
@@ -258,14 +274,22 @@ def workspace_lock(ws: Path, timeout: float = 30.0):
 
     Uses O_CREAT|O_EXCL (atomic on POSIX and Windows). A lock older than
     `timeout` seconds is treated as stale and reclaimed, so a crashed process
-    cannot wedge the workspace forever.
+    cannot wedge the workspace forever. The deadline applies on every branch;
+    the lock is released only while it still carries this process's PID.
     """
     lock_path = ws / "blackboard" / ".lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     delay = 0.01
     fd = None
+    token = f"{os.getpid()}:{time.time_ns()}"
     while fd is None:
+        if time.monotonic() - start > timeout:
+            raise BfError(
+                f"timed out waiting for workspace lock: {lock_path} "
+                "(another hx command may be stuck; delete the lock if no process is active)",
+                4,
+            )
         try:
             fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
         except (FileExistsError, PermissionError):
@@ -280,18 +304,12 @@ def workspace_lock(ws: Path, timeout: float = 30.0):
                     lock_path.unlink()
                 except (FileNotFoundError, PermissionError):
                     pass
-                continue
-            if time.monotonic() - start > timeout:
-                raise BfError(
-                    f"timed out waiting for workspace lock: {lock_path} "
-                    "(another hx command may be stuck; delete the lock if no process is active)",
-                    4,
-                )
             time.sleep(delay)
             delay = min(delay * 2, 0.25)
     try:
         try:
-            os.write(fd, str(os.getpid()).encode("ascii", "replace"))
+            os.write(fd, token.encode("ascii", "replace"))
+            os.fsync(fd)
         except OSError:
             pass
         yield
@@ -301,8 +319,12 @@ def workspace_lock(ws: Path, timeout: float = 30.0):
         except OSError:
             pass
         try:
-            lock_path.unlink()
-        except (FileNotFoundError, PermissionError):
+            # Release only while this creator still owns the file. On POSIX a
+            # stale reclaim can swap it; deleting another owner's lock would
+            # let a third writer in.
+            if lock_path.read_text(encoding="ascii", errors="replace") == token:
+                lock_path.unlink()
+        except (FileNotFoundError, PermissionError, OSError):
             pass
 
 
@@ -417,9 +439,36 @@ def _url_parts(value: str):
     return parts
 
 
+_PATH_ENCODED_SEP = re.compile(r"%2f|%5c|%2e", re.I)
+
+
+def _safe_url_path(path: str) -> str:
+    """Decode and normalize a URL path for boundary comparison.
+
+    A path is rejected outright when its decoded form contains an encoded
+    separator, a matrix/param separator (`;`), a backslash, or a `..` segment.
+    That is deliberately conservative: a scope check must not authorize a path
+    the origin might resolve somewhere else.
+    """
+    raw = path or "/"
+    decoded = urllib.parse.unquote(raw)
+    if "\\" in decoded or ";" in decoded:
+        raise ValueError("unsafe path separator")
+    if re.search(r"(^|/)\.\.($|/)", decoded):
+        raise ValueError("path traversal")
+    if _PATH_ENCODED_SEP.search(raw):
+        # Encoded separators/dots would let the origin decode into a different
+        # path than the one we compare.
+        raise ValueError("encoded path metacharacter")
+    normalized = posixpath.normpath("/" + decoded.lstrip("/"))
+    return "/" if normalized == "/." else normalized
+
+
 def _normalized_path(path: str) -> str:
-    p = posixpath.normpath("/" + (path or "").lstrip("/"))
-    return "/" if p == "/." else p
+    try:
+        return _safe_url_path(path)
+    except ValueError:
+        return None
 
 
 def _url_matches_rule(rule: str, target: str) -> bool:
@@ -440,15 +489,18 @@ def _url_matches_rule(rule: str, target: str) -> bool:
     target_host = (target_parts.hostname or "").lower()
     if rule_host != target_host:
         return False
+    default_ports = {"http": 80, "https": 443, "ws": 80, "wss": 443}
     try:
-        rule_port = rule_parts.port or (443 if rule_parts.scheme.lower() == "https" else 80)
-        target_port = target_parts.port or (443 if target_parts.scheme.lower() == "https" else 80)
+        rule_port = rule_parts.port or default_ports.get(rule_parts.scheme.lower(), 80)
+        target_port = target_parts.port or default_ports.get(target_parts.scheme.lower(), 80)
     except ValueError:
         return False
     if rule_port != target_port:
         return False
     rule_path = _normalized_path(rule_parts.path)
     target_path = _normalized_path(target_parts.path)
+    if rule_path is None or target_path is None:
+        return False
     if rule_path == "/":
         return True
     return target_path == rule_path or target_path.startswith(rule_path.rstrip("/") + "/")
@@ -1384,7 +1436,13 @@ def cmd_intent(args) -> int:
 # assets and operations
 # ---------------------------------------------------------------------------
 
-def parse_surfaces(value) -> list[str]:
+def parse_surfaces(value, strict: bool = False) -> list[str]:
+    """Parse a surface label or list.
+
+    Stored ledger rows may carry free-form labels from older workspaces
+    (`surface: "profile"`). Those must not break read commands, so unknown
+    labels are dropped unless `strict` is set (the user typed them).
+    """
     if value is None:
         return []
     if isinstance(value, str):
@@ -1397,7 +1455,10 @@ def parse_surfaces(value) -> list[str]:
         if not part:
             continue
         if part not in SURFACES:
-            raise BfError(f"unknown surface: {part} (known: {', '.join(sorted(SURFACES))})")
+            if strict:
+                raise BfError(f"unknown surface: {part} "
+                              f"(known: {', '.join(sorted(SURFACES))})")
+            continue
         if part not in out:
             out.append(part)
     return out
@@ -1411,7 +1472,8 @@ def infer_surfaces(op: dict) -> list[str]:
     `graphql` and `api`. A single label would make access control and injection
     ineligible on the most common IDOR endpoints.
     """
-    explicit = parse_surfaces(op.get("surfaces") or op.get("surface"))
+    explicit = parse_surfaces(op.get("surfaces") or op.get("surface"),
+                              strict=False)
     if explicit:
         return explicit
     url = str(op.get("url", "")).lower()
@@ -1519,7 +1581,7 @@ def cmd_op(args) -> int:
         shape = clean_shape(args.shape) if args.shape else shape_of(args.url)
         auth = args.auth or "unauth"
         host = host_of_url(args.url)
-        explicit = parse_surfaces(args.surface)
+        explicit = parse_surfaces(args.surface, strict=True)
         ok, reason, _ = check_scope(eng, args.url)
         if not ok:
             print(f"WARNING: {host} is out of scope ({reason}); recorded anyway for triage")
@@ -1593,23 +1655,43 @@ def cmd_coverage(args) -> int:
             raise BfError(f"unknown verdict: {args.verdict}")
         shape = clean_shape(args.shape)
         host = (args.host or "").lower()
+        op = None
+        with workspace_lock(ws):
+            ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
         if not host:
-            with workspace_lock(ws):
-                ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
             op = next((o for o in ops if o.get("shape") == shape), None)
             if op:
                 host = str(op.get("host") or host_of_url(str(op.get("url", "")))).lower()
-        if host:
-            ok, reason, _ = check_scope(eng, host)
-            if not ok and shape not in ("global", "*"):
-                # A URL-prefix scope rule authorizes a path, not the whole host.
-                # The operation record carries no scheme, so try both.
-                url_path = shape.split("?", 1)[0]
-                for scheme in ("https", "http"):
-                    ok2, reason2, _ = check_scope(eng, f"{scheme}://{host}{url_path}")
-                    if ok2:
-                        ok, reason = True, reason2
-                        break
+        else:
+            op = next((o for o in ops
+                       if o.get("shape") == shape
+                       and str(o.get("host") or host_of_url(str(o.get("url", "")))).lower() == host),
+                      None)
+        if shape in ("global", "*"):
+            pass  # a target-wide not_applicable row is not host-scoped
+        elif not host:
+            raise BfError(
+                "coverage set needs --host (or a matching operation) so the "
+                "scope gate can check the target", 4)
+        else:
+            # Check the exact operation URL first (scheme included), then the
+            # host, then the host+path. Never try a scheme the operation did not
+            # use: an http-only rule must not authorize https coverage.
+            scheme = None
+            if op and "://" in str(op.get("url", "")):
+                scheme = urlsplit(str(op.get("url"))).scheme.lower()
+            candidates = [str(op.get("url", "")) if op else "",
+                          host]
+            if scheme:
+                candidates.append(f"{scheme}://{host}{shape.split('?', 1)[0]}")
+            ok, reason = False, "no allow rule matched (default deny)"
+            for candidate in candidates:
+                if not candidate:
+                    continue
+                ok2, reason2, _ = check_scope(eng, candidate)
+                if ok2:
+                    ok, reason = True, reason2
+                    break
             if not ok:
                 raise BfError(f"scope denied for {host}: {reason}", 2)
         with workspace_lock(ws):
@@ -1802,6 +1884,10 @@ def cmd_finding(args) -> int:
             report = ws / report_rel
             if not report.is_file():
                 raise BfError(f"report not found: {report}")
+            previous = (finding.get("triage") or {}).get("decision")
+            if previous in ("NA", "MERGED") and previous == decision:
+                print(f"{args.id} already triaged {decision}; nothing to do")
+                return 0
             text = report.read_text(encoding="utf-8", errors="replace")
             text = re.sub(r"<!-- TRIAGE -->.*?<!-- /TRIAGE -->\n?", "", text, flags=re.S)
             dig_rel = ""
@@ -2123,6 +2209,7 @@ def cmd_report(args) -> int:
                 n += 1
             rel = f"reports/REPORT-{n:02d}.md"
             path = ws / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(_template(template, finding), encoding="utf-8")
             # update finding record
             all_rows = read_jsonl(ws / "blackboard" / "findings.jsonl")

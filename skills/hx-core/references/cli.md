@@ -41,8 +41,10 @@ A URL-prefix rule is path-scoped: scheme, host, and effective port must match
 exactly, and the target path must equal the rule path or sit beneath it after
 normalization. `https://acme.com` does **not** authorize
 `https://acme.com.evil.com`, `http://acme.com`, or `https://acme.com:8443`, and
-`https://app.acme.com/app` does **not** authorize `.../app-admin` or
-`.../app/../admin`.
+`https://app.acme.com/app` does **not** authorize `.../app-admin`, `.../app/../admin`,
+or encoded forms such as `.../app/%2e%2e/admin`, `.../app/..%2fadmin`, and
+`.../app/..;/admin`. Matched paths are checked conservatively: `;`, backslashes,
+encoded separators, and `..` segments are denied.
 
 Deny wins. No allow rule match means exit 2. `scope add` and `scope remove`
 rewrite `SCOPE.md` from `engagement.json`, so the two never drift; do not
@@ -145,8 +147,11 @@ records unfinished work and does **not** close the cell: the gap and the phase
 gate still count it as untested. The matrix shows every operation by default;
 `--limit N` truncates with a visible note.
 
-`coverage set` refuses a host that fails the scope gate (exit 2). Add a
-first-party sibling to scope with evidence before recording coverage on it.
+`coverage set` requires `--host` (or a matching operation) and refuses a target
+that fails the scope gate (exit 2); it never records an unchecked row. The scope
+check is exact about scheme: an `http://` rule does not authorize `https://`
+coverage. `--shape global` is the one host-free form, for a target-wide
+`not_applicable` row.
 
 Class keys and aliases are in `classes.md`. `idor` is accepted and normalized to
 `access-control`; `path-traversal` to `lfi`; `request-smuggling` to `smuggling`.

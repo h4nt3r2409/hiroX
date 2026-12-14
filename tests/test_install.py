@@ -87,6 +87,13 @@ class FrontmatterTest(unittest.TestCase):
         meta = installer.parse_frontmatter(text)
         self.assertEqual(meta["description"], "folded text")
 
+    def test_dashes_inside_value_do_not_end_frontmatter(self):
+        text = ("---\nname: demo\ndescription: covers a---b and more\n"
+                "license: MIT\n---\n")
+        meta = installer.parse_frontmatter(text)
+        self.assertEqual(meta["description"], "covers a---b and more")
+        self.assertEqual(meta["license"], "MIT")
+
 
 class DryRunTest(unittest.TestCase):
     def run_install(self, *args):

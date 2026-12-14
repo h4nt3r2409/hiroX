@@ -98,6 +98,37 @@ applied; it needs explicit sign-off because it changes the public skill count.
   templates, lint regressions, reference resolution, and frontmatter parsing.
 - Repository URLs now point at `https://github.com/h4nt3r2409/hiroX`.
 
+### Fixed (audit round 2)
+
+An adversarial re-review of the first remediation found ten further gaps; all are
+fixed with regression coverage.
+
+- **Encoded path escapes.** URL-prefix rules now deny paths whose decoded form
+  contains an encoded separator, a matrix/param `;`, a backslash, or a `..`
+  segment (`/app/%2e%2e/admin`, `/app/..%2fadmin`, `/app/..;/admin`).
+- **Scheme confusion in `coverage set`.** Coverage checks the operation's own
+  URL and scheme; an http-only rule no longer authorizes https coverage.
+- **Scope-gate skip.** `coverage set` now requires a host or a matching
+  operation and never records an unchecked row (exit 4 otherwise). Target-wide
+  `global` rows remain allowed.
+- **Lock deadline and ownership.** The timeout applies on every branch; a stale
+  lock is reclaimed instead of spinning; the lock is released only while it
+  still carries this process's token, so a POSIX stale reclaim cannot delete the
+  reclaimer's lock.
+- **Windows reader lock.** `_atomic_write` retries `os.replace` briefly and then
+  raises a clean `BfError` (exit 4) instead of a traceback when a reader holds
+  the target open.
+- **Websocket ports.** `wss` defaults to 443 and `ws` to 80 in scope rules.
+- **Legacy surface labels.** A stored free-form `surface` value (for example
+  `profile`) no longer crashes read commands; unknown labels are ignored unless
+  the user typed them via `--surface`.
+- **Triage rerun.** Re-applying `NA`/`MERGED` to the same finding is a no-op;
+  report names can no longer become `NA-NA-…` or `MERGED-MERGED-…`.
+- **Frontmatter split.** The installer ends frontmatter only on a `---` line, so
+  `---` inside a value or block scalar no longer truncates the description.
+- **Missing `reports/`.** `hx report new` recreates the directory instead of
+  crashing and leaving an orphan finding.
+
 ### Not applied
 
 - **P3 skill consolidation.** Still 20 skills. Consolidating them changes the

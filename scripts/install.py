@@ -58,10 +58,18 @@ def parse_frontmatter(text: str) -> dict:
     """
     if not text.startswith("---"):
         return {}
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    # Split only on a line that is exactly `---`, never on `---` inside a value.
+    lines_all = text.splitlines()
+    if not lines_all or lines_all[0].strip() != "---":
         return {}
-    body = parts[1]
+    end = None
+    for idx in range(1, len(lines_all)):
+        if lines_all[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return {}
+    body = "\n".join(lines_all[1:end])
     meta: dict[str, str] = {}
     lines = body.splitlines()
     i = 0

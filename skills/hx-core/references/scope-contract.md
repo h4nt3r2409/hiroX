@@ -38,7 +38,7 @@ authorization, not "everything."
 | `*.acme.com` | any subdomain, not the apex |
 | `*acme.com` | glob |
 | `10.0.0.0/8` | CIDR |
-| `https://acme.com/app` | URL prefix: exact scheme, host, port, and path boundary |
+| `https://acme.com/app` | URL prefix: exact scheme, host, port, and path boundary; encoded separators and `..` are denied |
 | `regex:^api\d+\.acme\.com$` | regular expression over the full target |
 | `!admin.acme.com` in the allow list | negation; treat as deny |
 
