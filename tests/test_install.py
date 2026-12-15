@@ -15,7 +15,7 @@ SPEC.loader.exec_module(installer)
 class SkillValidationTest(unittest.TestCase):
     def test_all_skills_valid(self):
         skills = installer.skill_dirs()
-        self.assertGreaterEqual(len(skills), 20)
+        self.assertGreaterEqual(len(skills), 5)
         for skill in skills:
             ok, errors = installer.validate_skill(skill)
             self.assertTrue(ok, f"{skill.name}: {errors}")
@@ -198,7 +198,7 @@ class DryRunTest(unittest.TestCase):
     def test_summary_separates_skills_and_commands(self):
         result = self.run_install("--target", "claude", "--scope", "user")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("20 skill copies", result.stdout)
+        self.assertIn("5 skill copies", result.stdout)
         self.assertIn("3 commands", result.stdout)
 
     def test_bad_target(self):

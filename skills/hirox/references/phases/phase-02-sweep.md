@@ -35,7 +35,7 @@ Read:
 - `hunt/phase-01-access.md` for the access mode and identity pairs.
 - `raw/scope-hosts.txt` and `raw/functional-sibling-hosts.tsv`.
 - The recon handoff and any existing `hunt/phase-NN-*.md` logs.
-- `hx-core/references/classes.md` for the matrix and surface eligibility.
+- `../classes.md` for the matrix and surface eligibility.
 
 Load the technique library on demand:
 
@@ -101,7 +101,7 @@ These can run with copied credentials or curl, one intent each:
   processing path
 
 Cap workers at 4-6. Reduce if the target shows rate limiting. One worker, one
-intent; use the worker brief from `hx-core`.
+intent; use the worker brief in `../worker-brief.md`.
 
 ## 4. Test protocol
 

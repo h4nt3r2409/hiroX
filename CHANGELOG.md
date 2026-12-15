@@ -153,8 +153,17 @@ Second adversarial review (R2-1 to R2-5); all fixed with regression coverage.
   and has consistent spacing; the last stale brand reference is renamed; the
   installer summary reports skills and commands separately.
 
-### Not applied
+### Changed (P3, approved)
 
-- **P3 skill consolidation.** Still 20 skills. Consolidating them changes the
-  public skill count and Hermes `/hx-*` per-phase indexing, so it needs explicit
-  sign-off. The test still asserts at least 20 skills.
+- **Skill consolidation: 20 skills -> 5.** `hx-core`, `hx-orchestrator`,
+  `hx-scope`, and the 12 phase wrapper skills are merged into `hirox`, which now
+  carries the entry router, core contract, orchestrator files, scope, and every
+  phase prompt under `references/phases/`. `hx-hunt`, `hx-payloads`, `hx-report`,
+  and `hx-arsenal` are unchanged. Always-on skill-description footprint drops
+  from ~5,858 to ~1,708 characters (about 71%).
+- Phase prompts are still one file each; they moved to
+  `skills/hirox/references/phases/phase-NN-*.md`, with a summary table in
+  `references/phases/README.md`.
+- Cross-references, README, DESIGN, commands, CLI `hx next` hints, and tests
+  updated to the 5-skill layout. The installer summary now reports 5 skill
+  copies and 3 commands.

@@ -14,7 +14,7 @@ source of truth; parallel navigation corrupts the session and the evidence.
 Walk every reachable menu, form, upload, settings page, integration, and
 multi-step flow end to end. For each surface, decide whether a browser-driven bug
 class applies, test it, and record the verdict. Hand server-side leads to
-`hx-critical-hunt`.
+p05 (`phase-05-critical-hunt.md`).
 
 ## 1. Setup
 
@@ -27,7 +27,7 @@ cat hunt/phase-01-access.md
 
 Load:
 
-- `hx-core` and `hx-orchestrator`.
+- the `hirox` contract (`../worker-brief.md`, `../orchestrator.md`).
 - `hx-hunt` routing for browser classes: `xss`, `dom`, `csrf`, `oauth`, `saml`,
   `session`, `access-control`, `file-upload`, `cache`, `open-redirect`.
 - `hx-payloads` for XSS/DOM payloads.
@@ -169,7 +169,7 @@ template, SQL-backed search, upload processor, cloud metadata path), add an
 intent and either:
 
 - dispatch a worker with the worker brief (if subagents are available), or
-- queue it for `hx-critical-hunt`.
+- queue it for p05 (`phase-05-critical-hunt.md`).
 
 Do not chase it in the browser and lose the walk. A promising lead does not
 excuse unfinished browser coverage.
@@ -201,8 +201,8 @@ Write `hunt/phase-04-browser-walk.md` with:
 hx phase finish p04   # soft gate: record pending/blocked in the phase log
 ```
 
-Then run `hx-critical-hunt` if leads remain, or `hx-triage` if the goal is
-satisfied.
+Then run p05 if leads remain, or p06 (`phase-06-triage.md`) if the goal
+is satisfied.
 
 ## Common mistakes
 

@@ -14,7 +14,7 @@ finish but does not pretend the gate passed.
 | p03 | `hunt/CLOSEOUT.md` exists; no class gaps; reports lint | Write the closeout; fix reports; document excluded/blocked gaps |
 | p04 | soft: browser coverage and leads recorded; confirmed Medium+ has reports | Write the phase log and leads |
 | p05 | soft: approaches/leads recorded; confirmed Medium+ has reports | Same |
-| p06 | every unprefixed report has a triage block; every DIG/CANDIDATE has a dig folder | Triage the stragglers; never delete a report |
+| p06 | every report has a triage block; every DIG/CANDIDATE has a dig folder | Triage the stragglers; never delete a report |
 | p07 | every DIG has `v2/report.md` | Finish validation or record BLOCKED |
 | p08 | no finding left `validated` | Run independent verification |
 | p08a | soft: `PRE-GATE-RESULT.json` exists | Run the pass or record skipped |

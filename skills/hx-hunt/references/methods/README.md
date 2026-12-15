@@ -9,15 +9,15 @@ or a `cbh` CLI command, translate it to hiroX:
 
 | Source command | hiroX equivalent |
 |---|---|
-| `/hunt` | `hirox` + `hx-orchestrator` |
-| `/recon` | `hx-recon` |
-| `/validate` | `hx-triage` then `hx-triage-gate` |
+| `/hunt` | `hirox` (orchestrator + phases) |
+| `/recon` | `hirox` p00 (`hirox/references/phases/phase-00-recon.md`) |
+| `/validate` | `hirox` p06 then p09 (`hirox/references/phases/phase-06-triage.md`, `hirox/references/phases/phase-09-triage-gate.md`) |
 | `/report` | `hx-report` |
-| `/chain` | chain planning in `hx-critical-hunt` |
+| `/chain` | chain planning in `hirox` p05 (`hirox/references/phases/phase-05-critical-hunt.md`) |
 | `/surface` | `hx coverage gaps` / `hx status` |
-| `/diff` | re-run `hx-recon` + `hx coverage gaps` |
+| `/diff` | re-run `hirox` p00 + `hx coverage gaps` |
 | `/remember` | write a `hx` ledger row (`hx intent`, `hx asset`, `hx coverage`) |
 | `cbh ...` | use `hx ...`; the `cbh` engine is not part of hiroX |
 
-The current phase skill is authoritative. Use these files for mindset and
-technique context, not for commands.
+The current `hirox` phase prompt is authoritative. Use these files for mindset
+and technique context, not for commands.

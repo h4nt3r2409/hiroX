@@ -49,7 +49,7 @@ fresh session. Do not infer state from memory.
 
 - Controller-only work first if it unblocks workers (auth state, a fresh
   endpoint, a leaked identifier).
-- Stateless workers next. Use the worker brief from `hx-core`.
+- Stateless workers next. Use the worker brief (`references/worker-brief.md`).
 - One worker per intent. Set the owner and the intent state before dispatch.
 - Include the exact scope hosts, the constraints, the accounts, the evidence
   path, and the structured return schema.
@@ -76,19 +76,19 @@ was a real negative or a blocked test mislabeled as negative.
 
 ## Phase routing
 
-| State | Next skill |
+| State | Next phase prompt |
 |---|---|
-| No workspace | `hx-core`, then `hx init` |
-| No recon handoff | `hx-recon` |
-| Recon done, no access mode | `hx-access` |
-| Access recorded, no closeout | `hx-sweep`, then `hx-closeout` |
-| Closeout done | `hx-browser-walk` / `hx-critical-hunt` goal cycles |
-| Untriaged reports (`hx report list --untriaged`) | `hx-triage` |
-| DIG/CANDIDATE with no v2 | `hx-validate-escalate` |
-| Validated finding | `hx-verify-escalate` |
-| Verified finding | `hx-pre-gate-escalation` (optional), `hx-triage-gate` |
-| Passed finding | `hx-duplicate-check`, then submit |
-| Re-testing a known target | `hx-recon` diff, then `hx-critical-hunt` |
+| No workspace | `hx init`, then `references/workspace.md` |
+| No recon handoff | p00 (`phases/phase-00-recon.md`) |
+| Recon done, no access mode | p01 (`phases/phase-01-access.md`) |
+| Access recorded, no closeout | p02 (`phases/phase-02-sweep.md`), then p03 (`phases/phase-03-closeout.md`) |
+| Closeout done | p04 / p05 goal cycles (`phases/phase-04-browser-walk.md`, `phases/phase-05-critical-hunt.md`) |
+| Untriaged reports (`hx report list --untriaged`) | p06 (`phases/phase-06-triage.md`) |
+| DIG/CANDIDATE with no v2 | p07 (`phases/phase-07-validate-escalate.md`) |
+| Validated finding | p08 (`phases/phase-08-verify-escalate.md`) |
+| Verified finding | p08a (`phases/phase-08a-pre-gate.md`, optional), then p09 (`phases/phase-09-triage-gate.md`) |
+| Passed finding | p10 (`phases/phase-10-duplicate-check.md`), then submit |
+| Re-testing a known target | re-run p00 recon, then p05 |
 
 ## Context compaction
 

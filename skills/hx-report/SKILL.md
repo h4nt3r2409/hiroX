@@ -99,7 +99,7 @@ priority; do not deflate a real boundary crossing.
 
 ## Evidence
 
-See `references/evidence.md` and `hx-core/references/evidence.md`.
+See `references/evidence.md` and `hirox/references/evidence.md`.
 
 - Genuine screenshots only; no reconstruction.
 - Redact cookies, tokens, API keys, and third-party PII.
@@ -122,7 +122,8 @@ required headings. Fill it; do not leave placeholders.
 
 ## The 7-Question Gate
 
-Before submission, answer all seven in `hx-triage-gate` or
+Before submission, answer all seven in the p09 triage gate
+(`hirox/references/phases/phase-09-triage-gate.md`) or
 `hx-hunt/references/methods/triage-validation.md`. One wrong answer kills the
 finding, not the engagement.
 

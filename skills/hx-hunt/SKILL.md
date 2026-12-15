@@ -17,7 +17,7 @@ the verdict.
 ## Before you test
 
 1. `hx scope check '<target>'` — no scope, no request.
-2. Pick the class from the 42-class matrix (`hx-core/references/classes.md`).
+2. Pick the class from the 42-class matrix (`hirox/references/classes.md`).
 3. Load the primary reference from the table below.
 4. Capture a baseline/control before the payload.
 5. Test the smallest family, then vary one dimension at a time.

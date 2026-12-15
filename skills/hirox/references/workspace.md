@@ -87,24 +87,24 @@ contain no target data or secrets.
 ```
 
 `access_mode` is `RICH` (two or more usable identities), `PARTIAL` (one), or
-`UNAUTH` (zero). `UNKNOWN` means `hx-access` has not run.
+`UNAUTH` (zero). `UNKNOWN` means phase 1 (access) has not run.
 
 ## Phase state
 
-| Phase | Skill | Purpose | Gate |
+| Phase | Prompt | Purpose | Gate |
 |---|---|---|---|
-| p00 | `hx-recon` | Lightweight unauthenticated surface map | scope + hosts + operations + handoff |
-| p01 | `hx-access` | Accounts, auth state, ACCESS MODE | valid access mode; account record if authenticated |
-| p02 | `hx-sweep` | Breadth: every eligible shape gets a class verdict | no class gap; every operation has a coverage row |
-| p03 | `hx-closeout` | Coverage audit, report lint, resource release, handoff | closeout exists; reports lint; no silent gap |
-| p04 | `hx-browser-walk` | Serial authenticated browser goal cycle | soft (CLI always passes); agent records coverage and leads |
-| p05 | `hx-critical-hunt` | Critical-impact goal cycle with workers | soft (CLI always passes); confirmed findings have reports |
-| p06 | `hx-triage` | Strict first-line triage | every report triaged; every DIG/CANDIDATE has a dig folder |
-| p07 | `hx-validate-escalate` | Prerequisite-first validation and escalation | every DIG has v2 |
-| p08 | `hx-verify-escalate` | Independent verification | no finding left `validated` |
-| p08a | `hx-pre-gate-escalation` | Read-only pre-gate pass | soft; result JSON exists |
-| p09 | `hx-triage-gate` | Final live triage gate | report lint + gate record |
-| p10 | `hx-duplicate-check` | Same-program duplicate convergence | duplicate check record |
+| p00 | `phases/phase-00-recon.md` | Lightweight unauthenticated surface map | scope + hosts + operations + handoff |
+| p01 | `phases/phase-01-access.md` | Accounts, auth state, ACCESS MODE | valid access mode; account record if authenticated |
+| p02 | `phases/phase-02-sweep.md` | Breadth: every eligible shape gets a class verdict | no class gap; every operation has a coverage row |
+| p03 | `phases/phase-03-closeout.md` | Coverage audit, report lint, resource release, handoff | closeout exists; reports lint; no silent gap |
+| p04 | `phases/phase-04-browser-walk.md` | Serial authenticated browser goal cycle | soft (CLI always passes); agent records coverage and leads |
+| p05 | `phases/phase-05-critical-hunt.md` | Critical-impact goal cycle with workers | soft (CLI always passes); confirmed findings have reports |
+| p06 | `phases/phase-06-triage.md` | Strict first-line triage | every report triaged; every DIG/CANDIDATE has a dig folder |
+| p07 | `phases/phase-07-validate-escalate.md` | Prerequisite-first validation and escalation | every DIG has v2 |
+| p08 | `phases/phase-08-verify-escalate.md` | Independent verification | no finding left `validated` |
+| p08a | `phases/phase-08a-pre-gate.md` | Read-only pre-gate pass | soft; result JSON exists |
+| p09 | `phases/phase-09-triage-gate.md` | Final live triage gate | report lint + gate record |
+| p10 | `phases/phase-10-duplicate-check.md` | Same-program duplicate convergence | duplicate check record |
 
 Phases are not a straight line after p03: p04 and p05 are goal cycles that can
 run repeatedly in any order. p06-p10 are a convergence pipeline for findings, not

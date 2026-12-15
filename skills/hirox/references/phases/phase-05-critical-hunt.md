@@ -42,7 +42,8 @@ Read:
 - `raw/leads.jsonl` from the browser walk.
 - `hunt/phase-01-access.md` for identities and tenants.
 
-Load `hx-core`, `hx-orchestrator`, and the techniques for the goal class. At most
+Load the `hirox` contract (`../orchestrator.md`, `../lanes.md`,
+`../worker-brief.md`) and the techniques for the goal class. At most
 3 class refs and 1 platform ref per intent.
 
 ## 2. Search portfolio
@@ -188,10 +189,10 @@ Write `hunt/phase-05-critical-hunt.md`:
 - account/browser cleanup.
 
 ```bash
-hx phase finish p05 --force   # soft gate; record the outcome
+hx phase finish p05   # soft gate; record the outcome in the phase log
 ```
 
-Then `hx-triage` for every report.
+Then p06 (`phase-06-triage.md`) for every report.
 
 ## Skip list
 

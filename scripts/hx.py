@@ -890,20 +890,20 @@ def next_actions(ws: Path, eng: dict) -> list[str]:
         actions.append("Add scope rules: `hx scope add --allow '<pattern>'`")
     ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
     if not ops:
-        actions.append("Run phase p00 recon: `hx-recon` (no operations recorded yet)")
+        actions.append("Run phase p00 recon: `hirox` phase-00-recon (no operations recorded yet)")
     if eng.get("access_mode", "UNKNOWN") == "UNKNOWN":
-        actions.append("Record access mode: run `hx-access` (RICH / PARTIAL / UNAUTH)")
+        actions.append("Record access mode: run phase p01 access (`hirox`) (RICH / PARTIAL / UNAUTH)")
     gaps = coverage_gaps(ws)
     if ops and gaps["class_gaps"]:
         sample = ", ".join(gaps["class_gaps"][:8])
         actions.append(f"Close coverage classes with no verdict: {sample}")
     findings = read_jsonl(ws / "blackboard" / "findings.jsonl")
     for status, hint in (
-        ("candidate", "Resolve prerequisites and validate (`hx-validate-escalate`)"),
-        ("dig", "Validate and escalate (`hx-validate-escalate`)"),
-        ("validated", "Independently verify (`hx-verify-escalate`)"),
-        ("verified", "Run the pre-gate pass and final gate (`hx-pre-gate-escalation`, `hx-triage-gate`)"),
-        ("passed", "Run duplicate convergence (`hx-duplicate-check`)"),
+        ("candidate", "Resolve prerequisites and validate (hirox phase 07 validate-escalate)"),
+        ("dig", "Validate and escalate (hirox phase 07 validate-escalate)"),
+        ("validated", "Independently verify (hirox phase 08 verify-escalate)"),
+        ("verified", "Run the pre-gate pass and final gate (hirox phases 08a and 09)"),
+        ("passed", "Run duplicate convergence (hirox phase 10)"),
     ):
         group = [f for f in findings if f.get("status") == status]
         if group:

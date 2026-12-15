@@ -165,10 +165,12 @@ coverage row as `blocked`; do not force the gate silently.
 
 Run the goal cycles in any order:
 
-- `hx-browser-walk` for an authenticated, browser-driven discovery pass.
-- `hx-critical-hunt` for depth on money, ATO, RCE, cross-tenant, or admin impact.
+- p04 (`phases/phase-04-browser-walk.md`) for an authenticated, browser-driven
+  discovery pass.
+- p05 (`phases/phase-05-critical-hunt.md`) for depth on money, ATO, RCE,
+  cross-tenant, or admin impact.
 
-Then go to `hx-triage` for every report the cycles produce.
+Then go to p06 (`phases/phase-06-triage.md`) for every report the cycles produce.
 
 ## What not to do
 

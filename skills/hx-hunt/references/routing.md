@@ -56,4 +56,4 @@ methods/web2-recon
 
 One intent loads at most 3 hunting refs and 1 platform ref. If the class is in
 the 42-class matrix, start with the primary ref in
-`hx-core/references/classes.md`.
+`hirox/references/classes.md`.

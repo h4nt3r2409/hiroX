@@ -224,7 +224,7 @@ hx phase finish p07
 ```
 
 Every DIG must have a v2 report. Every CANDIDATE must have `REACHABLE`,
-`DISPROVED`, or `BLOCKED`. Then run `hx-verify-escalate`.
+`DISPROVED`, or `BLOCKED`. Then run p08 (`phase-08-verify-escalate.md`).
 
 ## Common mistakes
 

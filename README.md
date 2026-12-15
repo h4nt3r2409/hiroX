@@ -70,8 +70,9 @@ repository-scoped install, use `--scope project`; Codex scans
 python scripts/install.py --target hermes --scope user
 ```
 
-Skills land in `~/.hermes/skills/`. Hermes indexes them as `/hx-*` slash commands
-and loads them through `skill_view`. If your Hermes config uses
+Skills land in `~/.hermes/skills/`. Hermes indexes them as `/hirox`, `/hx-hunt`,
+`/hx-payloads`, `/hx-report`, and `/hx-arsenal` slash commands and loads them
+through `skill_view`. If your Hermes config uses
 `skills.external_dirs`, add another root and install there.
 
 ### All three
@@ -113,8 +114,8 @@ hx scope add --deny 'admin.acme.com' --note 'exclusion'
 hx scope remove --allow 'acme.com'      # drop the starter rule; syncs SCOPE.md
 hx scope check https://app.acme.com
 
-# Then ask the agent for the phase, or load the skill by name:
-# hx-recon -> hx-access -> hx-sweep -> hx-closeout -> ...
+# Then load the hirox skill and follow the phase router:
+# p00 recon -> p01 access -> p02 sweep -> p03 closeout -> ...
 hx status
 hx brief
 ```
@@ -139,28 +140,29 @@ hx finding gate F-001
 
 ## The phases
 
-| Phase | Skill | Purpose | Gate |
+The whole lifecycle lives in one skill, `hirox`, with one prompt per phase under
+`skills/hirox/references/phases/`.
+
+| Phase | Prompt | Purpose | Gate |
 |---|---|---|---|
-| 0 | `hx-recon` | Lightweight unauthenticated surface map | scope, hosts, operations, handoff |
-| 1 | `hx-access` | Accounts and auth state; RICH / PARTIAL / UNAUTH | access mode + account record |
-| 2 | `hx-sweep` | 42-class breadth sweep over every operation surface | no class gap; every op has a terminal row |
-| 3 | `hx-closeout` | Coverage audit, report lint, resource release, handoff | closeout + report health |
-| 4 | `hx-browser-walk` | Serial authenticated browser goal cycle | browser coverage + leads |
-| 5 | `hx-critical-hunt` | Critical-impact goal cycle with 3-4 workers | confirmed findings have reports |
-| 6 | `hx-triage` | So-What test, prerequisite gate, DIG/CANDIDATE/NA/MERGED | `hx report list --untriaged` empty |
-| 7 | `hx-validate-escalate` | Prerequisite-first validation and escalation | every DIG has v2 |
-| 8 | `hx-verify-escalate` | Independent re-proof and escalation | no finding left validated |
-| 8a | `hx-pre-gate-escalation` | One read-only pre-gate pass | result JSON |
-| 9 | `hx-triage-gate` | Final live triager: PASS / NEEDS-EVIDENCE / REJECTED | submission-ready package |
-| 10 | `hx-duplicate-check` | Same-program duplicate convergence | duplicate record |
+| 0 | `phase-00-recon.md` | Lightweight unauthenticated surface map | scope, hosts, operations, handoff |
+| 1 | `phase-01-access.md` | Accounts and auth state; RICH / PARTIAL / UNAUTH | access mode + account record |
+| 2 | `phase-02-sweep.md` | 42-class breadth sweep over every operation surface | no class gap; every op has a terminal row |
+| 3 | `phase-03-closeout.md` | Coverage audit, report lint, resource release, handoff | closeout + report health |
+| 4 | `phase-04-browser-walk.md` | Serial authenticated browser goal cycle | browser coverage + leads |
+| 5 | `phase-05-critical-hunt.md` | Critical-impact goal cycle with 3-4 workers | confirmed findings have reports |
+| 6 | `phase-06-triage.md` | So-What test, prerequisite gate, DIG/CANDIDATE/NA/MERGED | `hx report list --untriaged` empty |
+| 7 | `phase-07-validate-escalate.md` | Prerequisite-first validation and escalation | every DIG has v2 |
+| 8 | `phase-08-verify-escalate.md` | Independent re-proof and escalation | no finding left validated |
+| 8a | `phase-08a-pre-gate.md` | One read-only pre-gate pass | result JSON |
+| 9 | `phase-09-triage-gate.md` | Final live triager: PASS / NEEDS-EVIDENCE / REJECTED | submission-ready package |
+| 10 | `phase-10-duplicate-check.md` | Same-program duplicate convergence | duplicate record |
 
-Supporting skills:
+The five skills:
 
-- `hirox` — entry router and preflight.
-- `hx-core` — workspace, blackboard, CLI, scope, evidence, worker brief, class
-  matrix.
-- `hx-orchestrator` — plan-execute-record loop, lanes, gates.
-- `hx-scope` — standalone scope preflight.
+- `hirox` — entry router and preflight, the core contract (workspace, blackboard,
+  CLI, scope, evidence, worker brief, 42-class matrix), the orchestrator loop and
+  gates, and every phase prompt.
 - `hx-hunt` — 57 class playbooks + `hunt-dispatch` + platform attack chains.
 - `hx-payloads` — payload cheatsheets + PayloadsAllTheThings router.
 - `hx-report` — platform formats, CVSS, evidence hygiene.
@@ -250,7 +252,7 @@ python scripts/install.py --target all --dry-run
 Layout:
 
 ```
-skills/                 # 20 SKILL.md packages
+skills/                 # 5 SKILL.md packages (hirox is the lifecycle)
 scripts/hx.py           # blackboard CLI (stdlib only)
 scripts/install.py      # multi-harness installer
 scripts/vendor_refs.py  # maintenance: re-vendor reference content

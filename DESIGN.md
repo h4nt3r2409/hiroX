@@ -70,7 +70,7 @@ Why a CLI and not free-form JSON:
 | Task / exploration | `engagement.json` + one workspace |
 | Goals decomposer | `hx goal add`, final results not steps |
 | Constraints registry | `blackboard/constraints.jsonl`, injected into every worker brief |
-| Planner | `hx-orchestrator` loop + `hx intent add` |
+| Planner | `hirox` orchestrator loop + `hx intent add` |
 | Intent frontier | `blackboard/intents.jsonl` (`proposed` -> `claimed` -> `done`) |
 | Worker | one subagent per intent; claims, tests, writes facts, stops |
 | Asset graph | `blackboard/assets.jsonl` + `operations.jsonl` |
@@ -187,6 +187,10 @@ lane serially."
 - 28 original payload cheatsheets, plus 51 selected PATT lists.
 - `hx-hunt` routes by class and fingerprint; `hx-payloads` routes by payload
   family. Load budget: 3 class refs + 1 platform ref per intent.
+- Five skills total: `hirox` carries the lifecycle (router, core contract,
+  orchestrator, scope, and the 12 phase prompts under `references/phases/`);
+  `hx-hunt`, `hx-payloads`, `hx-report`, and `hx-arsenal` carry the reference
+  libraries. This keeps the always-on skill-description footprint small.
 
 ## 11. Known limitations
 
@@ -203,8 +207,9 @@ lane serially."
 ## 12. Extension points
 
 - Add a class: update `CLASSES` in `scripts/hx.py` and
-  `skills/hx-core/references/classes.md`; add a routing row in `hx-hunt`.
-- Add a phase: add a `PHASES` entry, a gate function, a skill, and a router row.
+  `skills/hirox/references/classes.md`; add a routing row in `hx-hunt`.
+- Add a phase: add a `PHASES` entry, a gate function, a prompt under
+  `skills/hirox/references/phases/`, and a router row in `hirox/SKILL.md`.
 - Add a platform: add a reference under `hx-hunt/references/platform/` and a
   fingerprint row.
 - Add a report format: add a template and a section in `hx-report/references/`.

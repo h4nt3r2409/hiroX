@@ -4,8 +4,9 @@ These playbooks are adapted from Claude-BugHunter. They retain the original
 technique detail and payloads. Where a file refers to `/hunt`, `hunt-dispatch`,
 or another skill/command from the source bundle, use the hiroX equivalent:
 
-- The current phase skill (`hx-sweep`, `hx-browser-walk`, `hx-critical-hunt`,
-  `hx-validate-escalate`, `hx-verify-escalate`) decides what to test.
+- The `hirox` phase prompt decides what to test (e.g.
+  `hirox/references/phases/phase-02-sweep.md`,
+  `phase-04-browser-walk.md`, `phase-05-critical-hunt.md`).
 - `hx-hunt` (this skill) routes to the class file.
 - `hx-payloads` provides the payload families.
 - Record every verdict with `hx coverage set` and the evidence path.
