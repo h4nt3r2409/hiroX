@@ -43,15 +43,23 @@ and OOB.
 1. **Authorization.** Confirm an active program or written authorization and get
    the complete current scope, including exclusions. The program brief is
    authoritative; discovery never expands scope.
-2. **Workspace.** Create or resume one:
+2. **Workspace.** Every engagement lives in its own dedicated directory — never
+   initialize directly inside `$HOME`, an existing git/code repository, or a
+   shared parent folder.
+   - If the current directory (or user-specified folder) already has an
+     `engagement.json` **for this target**, resume it and read `hx brief` before
+     doing anything. Do not infer state from the conversation.
+   - Otherwise, create a dedicated folder for this engagement (`hx init
+     --workspace <dir>` creates the directory automatically):
 
-   ```bash
-   hx init --name <slug> --target <host> --platform <platform> --handle <handle>
-   hx status
-   ```
+     ```bash
+     hx init --workspace ./<slug> --name <slug> --target <host> \
+       --platform <platform> --handle <handle>
+     hx --workspace ./<slug> status
+     ```
 
-   If a workspace exists, read `hx brief` before doing anything. Do not infer
-   state from the conversation.
+   Pass `--workspace <abs-path>` (or set `HX_WORKSPACE=<abs-path>`) on every
+   subsequent `hx` command unless your shell persists `cd` into that workspace.
 3. **Scope.** Replace the starter allow rule with the real brief. `hx scope
    remove --allow <starter>` deletes it; `hx scope add/remove` rewrites
    `SCOPE.md`:
@@ -193,8 +201,9 @@ orchestrator decides based on goals, coverage, findings, and the user's budget.
 
 ## When state is missing
 
-- No `engagement.json` → run `hx init --name <slug> --target <host>` in the
-  workspace root, then review `SCOPE.md`.
+- No `engagement.json` for this target → create a dedicated engagement folder
+  with `hx init --workspace <dir> --name <slug> --target <host>` (never inside
+  `$HOME` or an existing git repo), then review `SCOPE.md`.
 - No scope rules → stop. Import the program brief with `hx scope add`.
   `hx init` adds the exact target as an initial allow rule; expand it from the
   program scope, not from discovery.

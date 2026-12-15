@@ -70,19 +70,44 @@ def _is_our_skill_dir(path: Path, name: str) -> bool:
     return bool(re.search(r"(?m)^name:\s*['\"]?" + re.escape(name) + r"['\"]?\s*$", text))
 
 
+def _is_retired_symlink(path: Path, name: str) -> bool:
+    """True when a symlink points to one of our retired skill packages (live or dangling)."""
+    if not path.is_symlink():
+        return False
+    if path.exists():
+        return _is_our_skill_dir(path, name)
+    try:
+        target = Path(os.readlink(path))
+    except OSError:
+        return False
+    expected = (SKILLS / name).resolve()
+    try:
+        resolved = target if target.is_absolute() else (path.parent / target)
+        return resolved.resolve() == expected
+    except OSError:
+        return False
+
+
 def remove_retired_skills(dest_root: Path, dry_run: bool, log: list[str]) -> int:
     if not dest_root.is_dir():
         return 0
     removed = 0
     for name in RETIRED_SKILLS:
         d = dest_root / name
-        if not d.is_dir() or not _is_our_skill_dir(d, name):
+        is_link = d.is_symlink()
+        if is_link:
+            if not _is_retired_symlink(d, name):
+                continue
+        elif not d.is_dir() or not _is_our_skill_dir(d, name):
             continue
         if dry_run:
             log.append(f"would remove retired skill: {d}")
             removed += 1
             continue
-        shutil.rmtree(d)
+        if is_link:
+            d.unlink()
+        else:
+            shutil.rmtree(d)
         log.append(f"removed retired skill: {d}")
         removed += 1
     return removed

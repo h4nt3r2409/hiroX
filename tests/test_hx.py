@@ -795,6 +795,45 @@ CWE-639
             hx.shape_of("https://acme.com/search?sort=asc&q=x"),
             "/search?q={x}&sort={x}")
 
+    def test_init_creates_workspace_dir_and_honors_env(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "engagements" / "beta"
+            code, _, err = run("--workspace", ws, "init", "--name", "beta",
+                               "--target", "beta.example")
+            self.assertEqual(code, 0, err)
+            self.assertTrue((ws / "engagement.json").is_file())
+            gitignore = (ws / ".gitignore").read_text(encoding="utf-8")
+            self.assertIn("engagement.json", gitignore)
+            self.assertIn("SCOPE.md", gitignore)
+            with mock.patch.dict(os.environ, {"HX_WORKSPACE": str(ws)}):
+                code, out, err = run("status")
+                self.assertEqual(code, 0, err)
+                self.assertIn("beta (beta.example)", out)
+
+    def test_init_refuses_existing_git_repo_and_home(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "existing-repo"
+            (repo / ".git").mkdir(parents=True)
+            code, _, err = run("--workspace", repo, "init", "--name", "x",
+                               "--target", "x.example")
+            self.assertEqual(code, 4)
+            self.assertIn("git repository", err)
+            # Initializing in a dedicated subfolder works cleanly.
+            sub = repo / "x-hunt"
+            code, _, err = run("--workspace", sub, "init", "--name", "x",
+                               "--target", "x.example")
+            self.assertEqual(code, 0, err)
+            # Refuses home directory unless --force is passed.
+            fake_home = Path(tmp) / "fake-home"
+            fake_home.mkdir()
+            with mock.patch.object(hx.Path, "home", return_value=fake_home):
+                code, _, err = run("--workspace", fake_home, "init",
+                                   "--name", "h", "--target", "h.example")
+                self.assertEqual(code, 4)
+                self.assertIn("home directory", err)
+
 
 class ScopeFileTest(unittest.TestCase):
     def test_scope_file(self):

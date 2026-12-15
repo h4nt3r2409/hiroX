@@ -11,11 +11,20 @@ Run the preflight:
 1. Confirm the program authorization and the complete scope, including
    exclusions.
 2. Split a `--phase` token off the arguments, if present. The remainder is the
-   target. Initialize or resume the workspace:
+   target. Keep every engagement in its own dedicated directory — never run
+   `hx init` directly in `$HOME`, an existing code repository, or a shared
+   parent folder.
+   - If an `engagement.json` already exists in the current directory (or
+     `$HX_WORKSPACE`) **for this target**, resume it with `hx status`.
+   - Otherwise, initialize a dedicated workspace folder (`hx init --workspace`
+     creates the directory automatically):
 
-   ```bash
-   hx status || hx init --name '<slug>' --target '<target>'
-   ```
+     ```bash
+     hx init --workspace './<slug>' --name '<slug>' --target '<target>'
+     ```
+
+   Pass `--workspace '<abs-path>'` (or set `HX_WORKSPACE`) on subsequent `hx`
+   commands unless the shell persists `cd` into that folder.
 
 3. Check the scope of the target:
 

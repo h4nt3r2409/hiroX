@@ -186,7 +186,11 @@ def now() -> str:
 
 
 def ws_from(args) -> Path:
-    return Path(getattr(args, "workspace", None) or os.getcwd()).resolve()
+    return Path(
+        getattr(args, "workspace", None)
+        or os.environ.get("HX_WORKSPACE")
+        or os.getcwd()
+    ).resolve()
 
 
 def ensure_ws(ws: Path) -> dict:
@@ -672,6 +676,10 @@ WORKSPACE_JSONL = [
 ]
 
 GITIGNORE = """# hiroX workspace - target data is private.
+engagement.json
+SCOPE.md
+STATE.md
+STATE.json
 sensitive/
 raw/
 dig/
@@ -690,6 +698,17 @@ def cmd_init(args) -> int:
     eng_path = ws / "engagement.json"
     if eng_path.exists() and not args.force:
         raise BfError(f"workspace already initialized: {ws} (use --force to overwrite)")
+    if not args.force:
+        if ws == Path.home().resolve():
+            raise BfError(
+                f"refusing to initialize a hiroX workspace directly in home directory: {ws} "
+                f"(pass `--workspace <dir>` to create a dedicated engagement folder, "
+                f"or `--force` to override)")
+        if (ws / ".git").exists() and not eng_path.exists():
+            raise BfError(
+                f"refusing to initialize a hiroX workspace inside an existing git repository: {ws} "
+                f"(pass `--workspace <dir>` to create a dedicated engagement folder, "
+                f"or `--force` to override)")
     for d in WORKSPACE_DIRS:
         (ws / d).mkdir(parents=True, exist_ok=True)
     for name, default in WORKSPACE_FILES.items():
@@ -2428,7 +2447,7 @@ def add_ws(parser: argparse.ArgumentParser) -> None:
     # SUPPRESS keeps a value given before the subcommand from being overwritten
     # by the subparser's default.
     parser.add_argument("--workspace", default=argparse.SUPPRESS,
-                        help="workspace directory (default: cwd)")
+                        help="workspace directory (default: $HX_WORKSPACE or cwd)")
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                         help="machine-readable output")
 
@@ -2437,7 +2456,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="hx", description="hiroX - file-backed bug bounty blackboard")
     p.add_argument("--version", action="version", version="hiroX 1.0.0")
-    p.add_argument("--workspace", default=None, help="workspace directory (default: cwd)")
+    p.add_argument("--workspace", default=None,
+                   help="workspace directory (default: $HX_WORKSPACE or cwd)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     sub = p.add_subparsers(dest="cmd", required=True)
 

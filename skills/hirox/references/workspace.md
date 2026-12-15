@@ -1,9 +1,11 @@
 # hiroX workspace
 
-One workspace is one engagement. It is private: `hx init` writes a `.gitignore`
-that excludes `sensitive/`, `raw/`, `dig/`, `blackboard/`, `reports/`, `hunt/`,
-and `evidence/`. If you version the workspace, version only durable notes that
-contain no target data or secrets.
+One workspace is one engagement, in its own dedicated directory (never directly
+inside `$HOME` or an existing code repository). It is private: `hx init` writes
+a `.gitignore` that excludes `engagement.json`, `SCOPE.md`, `STATE.md`,
+`STATE.json`, `sensitive/`, `raw/`, `dig/`, `blackboard/`, `reports/`, `hunt/`,
+and `evidence/`. Pass `--workspace <dir>` (or set `HX_WORKSPACE`) to target a
+workspace from any working directory.
 
 ## Layout
 

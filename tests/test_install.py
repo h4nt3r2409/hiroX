@@ -247,6 +247,63 @@ class DryRunTest(unittest.TestCase):
             self.assertEqual(r, 1)
             self.assertTrue(dry.exists())
 
+    def test_retired_skill_symlinks_are_unlinked(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_root = Path(tmp) / ".claude" / "skills"
+            skills_root.mkdir(parents=True)
+            # Live symlink to an old copy of a retired skill.
+            live_target = Path(tmp) / "old-hx-recon"
+            live_target.mkdir()
+            (live_target / "SKILL.md").write_text(
+                "---\nname: hx-recon\ndescription: old\n---\n", encoding="utf-8")
+            live_link = skills_root / "hx-recon"
+            # Dangling symlink pointing to the deleted repo skill dir.
+            dangling_link = skills_root / "hx-access"
+            # Foreign dangling symlink must not be touched.
+            foreign_link = skills_root / "hx-sweep"
+            try:
+                os.symlink(live_target, live_link, target_is_directory=True)
+                os.symlink(installer.SKILLS / "hx-access", dangling_link,
+                           target_is_directory=True)
+                os.symlink(Path(tmp) / "unrelated-missing", foreign_link,
+                           target_is_directory=True)
+            except OSError:
+                self.skipTest("directory symlinks unavailable in this environment")
+            r = installer.remove_retired_skills(skills_root, dry_run=False, log=[])
+            self.assertEqual(r, 2)
+            self.assertFalse(live_link.is_symlink())
+            self.assertTrue(live_target.is_dir())  # target dir untouched
+            self.assertFalse(dangling_link.is_symlink())
+            self.assertTrue(foreign_link.is_symlink())
+
+    def test_retired_skill_symlink_logic_without_os_symlink(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_root = Path(tmp) / ".claude" / "skills"
+            skills_root.mkdir(parents=True)
+            dangling = skills_root / "hx-access"
+            foreign = skills_root / "hx-sweep"
+            unlinked = []
+
+            def fake_is_symlink(self_path):
+                return self_path in (dangling, foreign)
+
+            def fake_readlink(p):
+                if Path(p) == dangling:
+                    return str(installer.SKILLS / "hx-access")
+                return str(Path(tmp) / "unrelated-missing")
+
+            def fake_unlink(self_path):
+                unlinked.append(self_path)
+
+            with mock.patch.object(Path, "is_symlink", fake_is_symlink), \
+                 mock.patch.object(installer.os, "readlink", fake_readlink), \
+                 mock.patch.object(Path, "unlink", fake_unlink):
+                r = installer.remove_retired_skills(skills_root, dry_run=False, log=[])
+            self.assertEqual(r, 1)
+            self.assertEqual(unlinked, [dangling])
+
     def test_skill_set_is_five(self):
         names = sorted(s.name for s in installer.skill_dirs())
         self.assertEqual(names, ["hirox", "hx-arsenal", "hx-hunt",
