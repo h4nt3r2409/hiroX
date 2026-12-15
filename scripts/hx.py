@@ -201,7 +201,7 @@ def ws_from(args) -> Path:
             return candidate
     env_ws = os.environ.get("HX_WORKSPACE")
     if env_ws:
-        return Path(env_ws).resolve()
+        return Path(env_ws).expanduser().resolve()
     return cwd
 
 
@@ -1329,7 +1329,9 @@ def _gate_decision(gate_path: Path) -> str:
         text = gate_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
-    m = re.search(r"(?im)^##\s+Decision\s*$\s*(?:\n\s*)+([A-Z-]+)", text)
+    m = re.search(
+        r"(?im)^##\s+Decision\s*$\s*(?:\n\s*)+(?:[-*>`_\s]*?)"
+        r"(PASS|NEEDS-EVIDENCE|REJECTED)\b", text)
     if not m:
         return ""
     return m.group(1).strip().upper()
@@ -2354,7 +2356,11 @@ def cmd_report(args) -> int:
     if args.report_cmd == "lint":
         p = Path(args.path)
         if not p.is_absolute():
-            p = ws / p
+            # Prefer the path as given relative to the current directory (an
+            # agent inside dig/<SEV>/vN/ runs `hx report lint report.md`);
+            # otherwise resolve it against the workspace root.
+            cwd_path = p.resolve()
+            p = cwd_path if cwd_path.is_file() else (ws / p)
         if not p.is_file():
             raise BfError(f"report not found: {p}")
         errors, warnings = _lint_report(p, ws)

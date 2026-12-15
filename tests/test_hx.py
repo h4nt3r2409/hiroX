@@ -947,6 +947,56 @@ CWE-639
             hx.shape_of("https://acme.com/search?sort=asc&q=x"),
             "/search?q={x}&sort={x}")
 
+    def test_report_lint_from_inside_vn_folder(self):
+        self.ws = self.ws
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        dig = self.ws / "dig" / "HIGH-a" / "v2"
+        dig.mkdir(parents=True)
+        # A fully filled, valid report inside v2 with local evidence.
+        (dig / "evidence").mkdir()
+        (dig / "evidence" / "01.txt").write_text("x", encoding="utf-8")
+        (dig / "report.md").write_text(
+            "# A\n\n## Summary\nS\n\n## Affected Asset\nA\n\n## Severity\n\nHIGH\n\n"
+            "## Prerequisites\n- a\n\n## Steps to Reproduce\n1. x\n\n"
+            "## Proof of Concept\np\n\n## Evidence\n- `evidence/01.txt`\n\n"
+            "## Impact\nI\n\n## Remediation\nR\n\n## References\nCWE-1\n", encoding="utf-8")
+        import os as _os
+        prev = _os.getcwd()
+        try:
+            _os.chdir(dig)
+            code, out, err = run("report", "lint", "report.md")
+        finally:
+            _os.chdir(prev)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("PASS", out)
+
+    def test_gate_decision_tolerates_markdown_decoration(self):
+        p = self.ws / "GATE.md"
+        for text, want in (
+            ("## Decision\n**NEEDS-EVIDENCE**\n", "NEEDS-EVIDENCE"),
+            ("## Decision\n- NEEDS-EVIDENCE\n", "NEEDS-EVIDENCE"),
+            ("## Decision\n- **PASS**\n", "PASS"),
+            ("## Decision\n> REJECTED\n", "REJECTED"),
+            ("## Decision\nNEEDS-EVIDENCE\n", "NEEDS-EVIDENCE"),
+        ):
+            p.write_text(text, encoding="utf-8")
+            self.assertEqual(hx._gate_decision(p), want, text)
+
+    def test_hx_workspace_expands_tilde(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            ws = Path(home) / "hunts" / "tilde-env"
+            with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home,
+                                              "HX_HOME": str(Path(home) / ".hirox")}):
+                code, _, err = run("--workspace", ws, "init", "--name", "te",
+                                   "--target", "te.example")
+                self.assertEqual(code, 0, err)
+                with mock.patch.dict(os.environ, {"HX_WORKSPACE": "~/hunts/tilde-env"}):
+                    code, out, err = run("status")
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("te (te.example)", out)
+
     def test_init_expands_tilde_workspace(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as home:

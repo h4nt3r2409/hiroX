@@ -8,6 +8,16 @@ use Semantic Versioning.
 Round 4 review remediation (R4-1 to R4-7) is below, newest first. Earlier
 sections cover rounds 1-3 (P0-P3) and the follow-up nits.
 
+### Fixed (post-Round 4 edge cases)
+
+- **`hx report lint report.md` from inside `dig/<SEV>-<slug>/vN/`.** A relative
+  path is now resolved against the current directory first and falls back to
+  the workspace root, matching the p08/p08a working-directory contract.
+- **`_gate_decision` markdown tolerance.** `## Decision` followed by
+  `**NEEDS-EVIDENCE**`, `- NEEDS-EVIDENCE`, `- **PASS**`, or `> REJECTED` is
+  parsed correctly, so `gate_p09` no longer misses a decorated verdict.
+- **`HX_WORKSPACE` expands `~`**, matching `--workspace`.
+
 ### Fixed (Round 4 review)
 
 #### R4-1 - workflow break: `hx next` and `gate_p07`
