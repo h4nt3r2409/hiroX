@@ -515,6 +515,28 @@ CWE-639
         self.assertEqual(code, 4)
         self.assertIn("open in another process", err)
 
+    # ---------------- nit: unsafe shape must not fall through to bare host -------
+
+    def test_coverage_unsafe_shape_does_not_fall_back_to_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "*.acme.com")
+            # No matching operation: only --host + shape. The unsafe shape must
+            # not be allowed by falling back to the bare host candidate.
+            code, _, _ = run("--workspace", ws, "coverage", "set",
+                             "--class", "access-control",
+                             "--shape", "/admin/../admin/secret",
+                             "--host", "api.acme.com",
+                             "--verdict", "tested", "--evidence", "raw/x")
+            self.assertEqual(code, 2)
+            # A safe shape on the same host still works.
+            code, _, _ = run("--workspace", ws, "coverage", "set",
+                             "--class", "access-control", "--shape", "/api/ok",
+                             "--host", "api.acme.com",
+                             "--verdict", "tested", "--evidence", "raw/x")
+            self.assertEqual(code, 0)
+
     # ---------------- R2-1: encoded/traversal/double-encoded paths ----------------
 
     def test_deny_rule_survives_encoded_and_traversal_paths(self):

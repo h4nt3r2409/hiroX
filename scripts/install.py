@@ -49,6 +49,45 @@ class InstallError(Exception):
     pass
 
 
+# Skills that existed in the 20-skill layout and were merged into `hirox`.
+# A copy install leaves their folders behind; remove them so the skill list is
+# just the current five and no retired wrapper shadows `hirox`.
+RETIRED_SKILLS = [
+    "hx-core", "hx-orchestrator", "hx-scope",
+    "hx-recon", "hx-access", "hx-sweep", "hx-closeout",
+    "hx-browser-walk", "hx-critical-hunt", "hx-triage",
+    "hx-validate-escalate", "hx-verify-escalate",
+    "hx-pre-gate-escalation", "hx-triage-gate", "hx-duplicate-check",
+]
+
+
+def _is_our_skill_dir(path: Path, name: str) -> bool:
+    """Only touch a retired folder that is one of our SKILL.md packages."""
+    skill = path / "SKILL.md"
+    if not skill.is_file():
+        return False
+    text = skill.read_text(encoding="utf-8", errors="replace")
+    return bool(re.search(r"(?m)^name:\s*['\"]?" + re.escape(name) + r"['\"]?\s*$", text))
+
+
+def remove_retired_skills(dest_root: Path, dry_run: bool, log: list[str]) -> int:
+    if not dest_root.is_dir():
+        return 0
+    removed = 0
+    for name in RETIRED_SKILLS:
+        d = dest_root / name
+        if not d.is_dir() or not _is_our_skill_dir(d, name):
+            continue
+        if dry_run:
+            log.append(f"would remove retired skill: {d}")
+            removed += 1
+            continue
+        shutil.rmtree(d)
+        log.append(f"removed retired skill: {d}")
+        removed += 1
+    return removed
+
+
 def parse_frontmatter(text: str) -> dict:
     """Parse top-level YAML frontmatter keys.
 
@@ -300,6 +339,7 @@ def main() -> int:
                 skill, dest_root, args.link, args.force, args.dry_run, log)
             if result in ("installed", "would"):
                 installed_skills += 1
+        remove_retired_skills(dest_root, args.dry_run, log)
         n_cmd = install_commands(target, args.scope, project, args.force,
                                  args.dry_run, log)
         if n_cmd:

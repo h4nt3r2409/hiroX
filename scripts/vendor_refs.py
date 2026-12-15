@@ -166,8 +166,8 @@ hx coverage set --class <class> --shape '<shape>' --host <host> --identity <iden
 
 - New host, endpoint, identity, service, secret, or artifact: `hx asset add`.
 - New endpoint: `hx op add --method <M> --url '<URL>' --auth <identity>`.
-- Confirmed Medium or above: `hx report new --finding <F-ID>` and
-  `hx finding add --title ... --severity ... --class ... --asset ...`.
+- Confirmed Medium or above: `hx finding add --title ... --severity ... --class ... --asset ...`,
+  then `hx report new --finding <F-ID>`.
 - Missing capability or authorization: record `blocked` with the exact missing
   dependency. Never record a blocked test as `not_applicable` or `tested`.
 """
@@ -195,6 +195,61 @@ def vendor_claude_bughunter(src: Path, out: Path, names: list[str], kind: str) -
         dest.write_text(header + body.rstrip() + CB_FOOTER, encoding="utf-8")
         written.append(str(dest))
     return written
+
+
+# Dead upstream links and harness-specific wording that are stripped after
+# vendoring. Keyed by path relative to skills/hx-hunt/references/.
+POST_CLEANUPS: dict[str, list[tuple[str, str]]] = {
+    "hunting/hunt-cloud-misconfig.md": [
+        ("Document this for the team. See `docs/verification/phase2j-cloud-localstack.md` for the full reproducible flow.",
+         "Document this for the team, including the exact LocalStack version and env vars used."),
+    ],
+    "hunting/hunt-graphql.md": [
+        (" For race-target exploitation, combine with `hunt-race-condition`'s parallel-HTTP / Turbo Intruder single-packet attack. Verified in `docs/verification/phase2e-jwt-graphql-race.md` Test 11 vs Test 12.",
+         " For race-target exploitation, combine with `hunt-race-condition`'s parallel-HTTP / Turbo Intruder single-packet attack, and confirm the race on your own object before claiming impact."),
+    ],
+    "hunting/hunt-http-smuggling.md": [
+        (" Verified locally on Nginx 1.27 \u2014 all 9 documented variants killed by front-end ([docs/verification/phase2h-smuggling-cachepoison.md](../../docs/verification/phase2h-smuggling-cachepoison.md)).",
+         " Verified locally on Nginx 1.27: all 9 documented variants were killed by the front end. Re-verify on the target's exact version."),
+    ],
+    "hunting/hunt-oauth.md": [
+        (" Verified live in `docs/verification/phase3-playwright-browser-execution.md` Test 29.",
+         " Verify the final navigation in a real browser on your own account before claiming the chain."),
+    ],
+    "hunting/hunt-xxe.md": [
+        (" (verified locally on 6.1.0 \u2014 see `docs/verification/phase2g-saml-mfa-xxe.md`)",
+         " (verified locally on 6.1.0)"),
+    ],
+    "methods/web2-recon.md": [
+        ("Verified against HackerOne's own VDP in `docs/verification/recon-hackerone-vdp.md`.",
+         "Verified against a public VDP program during an authorized run."),
+    ],
+    "methods/bb-local-toolkit.md": [
+        ("see **`skills/bb-methodology/SKILL.md`**.",
+         "see the hiroX methodology in `hx-hunt/references/methods/bb-methodology.md`."),
+    ],
+    "methods/offensive-osint.md": [
+        ("Workflow primitive: subdomains discovered via \u00a727 / `references/recon-stack.md` get auto-routed to `hunt-subdomain` for takeover validation.",
+         "Workflow primitive: subdomains discovered via \u00a727 get auto-routed to `hunt-subdomain` for takeover validation."),
+        ("Workflow primitive: `references/identity-fabric.md` fingerprints the IdP; matched platform skill (loaded by `hunt-dispatch`) takes over for active enumeration.",
+         "Workflow primitive: the identity-fabric endpoints in \u00a722 fingerprint the IdP; matched platform skill (loaded by `hunt-dispatch`) takes over for active enumeration."),
+    ],
+    "hunting/hunt-ntlm-info.md": [
+        ("- Burp `mcp__burp__send_http1_request` (handles keep-alive natively)",
+         "- Burp Repeater, or any HTTP/1.1 client that keeps the connection alive"),
+    ],
+}
+
+
+def apply_post_cleanups(out: Path) -> None:
+    for rel, pairs in POST_CLEANUPS.items():
+        path = out / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for old, new in pairs:
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
 
 
 def fetch_url(url: str, timeout: int = 30) -> bytes:
@@ -256,6 +311,7 @@ def main() -> int:
         written += vendor_claude_bughunter(args.source, hunt_out, HUNT_SKILLS, "hunting")
         written += vendor_claude_bughunter(args.source, hunt_out, PLATFORM_SKILLS, "platform")
         written += vendor_claude_bughunter(args.source, hunt_out, METHOD_SKILLS, "methods")
+        apply_post_cleanups(hunt_out)
     if not args.skip_patt:
         written += vendor_patt(payload_out, args.patt_ref)
     print(f"vendored {len(written)} files")

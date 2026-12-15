@@ -84,7 +84,7 @@ hx coverage set --class <class> --shape '<shape>' --host <host> --identity <iden
 
 - New host, endpoint, identity, service, secret, or artifact: `hx asset add`.
 - New endpoint: `hx op add --method <M> --url '<URL>' --auth <identity>`.
-- Confirmed Medium or above: `hx report new --finding <F-ID>` and
-  `hx finding add --title ... --severity ... --class ... --asset ...`.
+- Confirmed Medium or above: `hx finding add --title ... --severity ... --class ... --asset ...`,
+  then `hx report new --finding <F-ID>`.
 - Missing capability or authorization: record `blocked` with the exact missing
   dependency. Never record a blocked test as `not_applicable` or `tested`.

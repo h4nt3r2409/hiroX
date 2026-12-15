@@ -153,6 +153,25 @@ Second adversarial review (R2-1 to R2-5); all fixed with regression coverage.
   and has consistent spacing; the last stale brand reference is renamed; the
   installer summary reports skills and commands separately.
 
+### Fixed (follow-up nits)
+
+- **Unsafe-shape fallback in `coverage set`.** `_scope_candidate_check` now stops
+  on a fail-closed refusal (`denied: ...`) as well as an explicit deny rule, so
+  `hx coverage set --host api.acme.com --shape '/admin/../admin/secret'` with
+  no matching operation can no longer fall through to the bare host and exit 0.
+- **Scope docs merged.** `scope-contract.md` and `scope.md` (about 90%
+  overlapping) are one file, `hirox/references/scope.md`; the duplicate is gone
+  and the load order lists it once.
+- **Write-back ordering.** Confirmed Medium+ is now written as
+  `hx finding add`, then `hx report new --finding <id>` (the non-duplicating
+  order) in `hirox/SKILL.md` and the vendored write-back footer. The dead-path
+  cleanups are now part of `scripts/vendor_refs.py` post-processing so a
+  re-vendor keeps them.
+- **Upgrade cleanup.** `install.py` removes the 15 retired skill folders
+  (`hx-core`, `hx-orchestrator`, `hx-scope`, and the 12 phase wrappers) from a
+  target skills directory when they are hiroX's own packages (matched by
+  `SKILL.md` `name`), and README has an upgrade note for manual removal.
+
 ### Changed (P3, approved)
 
 - **Skill consolidation: 20 skills -> 5.** `hx-core`, `hx-orchestrator`,

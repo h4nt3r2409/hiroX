@@ -83,6 +83,17 @@ python scripts/install.py --target all --scope user --dry-run
 python scripts/install.py --target all --with-refs
 ```
 
+### Upgrading from the 20-skill layout
+
+If you installed an earlier copy that had separate `hx-recon` … `hx-duplicate-check`
+skills, re-run the installer. It removes those 15 retired folders from the
+skills directory (only when they are hiroX's own packages) and installs the
+current five. To do it by hand, delete `hx-core`, `hx-orchestrator`, `hx-scope`,
+`hx-recon`, `hx-access`, `hx-sweep`, `hx-closeout`, `hx-browser-walk`,
+`hx-critical-hunt`, `hx-triage`, `hx-validate-escalate`, `hx-verify-escalate`,
+`hx-pre-gate-escalation`, `hx-triage-gate`, and `hx-duplicate-check` from
+`~/.claude/skills`, `~/.agents/skills`, or `~/.hermes/skills`.
+
 `--with-refs` fetches PayloadsAllTheThings into
 `~/.hirox/refs/payloadsallthethings` (optional; the repo already includes a
 selected subset).

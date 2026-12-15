@@ -24,7 +24,7 @@ compaction.
 2. `references/workspace.md` — directory layout, `engagement.json`, phase state.
 3. `references/blackboard.md` — the seven ledgers and when to write each.
 4. `references/cli.md` — exact `hx` commands and exit codes.
-5. `references/scope-contract.md` and `references/scope.md` — authorization.
+5. `references/scope.md` — authorization: the full scope contract.
 6. `references/evidence.md` — what counts as proof and how to store it.
 7. `references/worker-brief.md` — the template for every subagent.
 8. `references/classes.md` — the 42-class matrix and surface eligibility.
@@ -82,7 +82,7 @@ and OOB.
   non-owned objects for a boundary proof; restore reversible state.
 - **One write-back per action.** New host → `hx asset add`. New endpoint →
   `hx op add`. Tested class → `hx coverage set`. Confirmed Medium+ →
-  `hx report new` + `hx finding add`. Dead end → `hx coverage set` with
+  `hx finding add`, then `hx report new --finding <id>`. Dead end → `hx coverage set` with
   `tested`/`not_applicable` and a note.
 - **Evidence is a path, not a claim.** Store the request, response, screenshot,
   or log under `raw/` or the finding's `vN/evidence/`; redact cookies, tokens,

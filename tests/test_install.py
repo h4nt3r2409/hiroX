@@ -201,6 +201,37 @@ class DryRunTest(unittest.TestCase):
         self.assertIn("5 skill copies", result.stdout)
         self.assertIn("3 commands", result.stdout)
 
+    def test_retired_skills_are_removed_on_reinstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_root = Path(tmp) / ".claude" / "skills"
+            retired = skills_root / "hx-recon"
+            retired.mkdir(parents=True)
+            (retired / "SKILL.md").write_text(
+                "---\nname: hx-recon\ndescription: old\n---\n# old\n",
+                encoding="utf-8")
+            # A folder that merely shares a name must not be deleted.
+            foreign = skills_root / "hx-sweep"
+            foreign.mkdir(parents=True)
+            (foreign / "not-ours.txt").write_text("keep", encoding="utf-8")
+            r = installer.remove_retired_skills(skills_root, dry_run=False, log=[])
+            self.assertEqual(r, 1)
+            self.assertFalse(retired.exists())
+            self.assertTrue(foreign.exists())
+            # Dry run reports without deleting.
+            dry = skills_root / "hx-triage"
+            dry.mkdir(parents=True)
+            (dry / "SKILL.md").write_text(
+                "---\nname: hx-triage\ndescription: old\n---\n", encoding="utf-8")
+            log = []
+            r = installer.remove_retired_skills(skills_root, dry_run=True, log=log)
+            self.assertEqual(r, 1)
+            self.assertTrue(dry.exists())
+
+    def test_skill_set_is_five(self):
+        names = sorted(s.name for s in installer.skill_dirs())
+        self.assertEqual(names, ["hirox", "hx-arsenal", "hx-hunt",
+                                 "hx-payloads", "hx-report"])
+
     def test_bad_target(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "install.py"),

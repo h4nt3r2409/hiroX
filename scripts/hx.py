@@ -1685,7 +1685,10 @@ def _scope_candidate_check(eng: dict, candidates: list[str]):
             if allowed_reason is None:
                 allowed_reason = reason
             continue
-        if rule is not None:
+        # An explicit deny (matching rule or negated allow) OR a fail-closed
+        # refusal (unsafe/encoded path, "denied: ...") stops the fallback to a
+        # coarser candidate such as the bare host.
+        if rule is not None or reason.startswith("denied"):
             return False, reason
         last_reason = reason
     if allowed_reason is not None:
