@@ -64,6 +64,26 @@ class ReferenceResolutionTest(unittest.TestCase):
                     missing.append(f"{md.relative_to(ROOT)}: {rel}")
         self.assertEqual(missing, [], "\n".join(missing[:40]))
 
+    def test_no_shipped_skill_file_is_gitignored(self):
+        """A repo .gitignore rule must never swallow a shipped skill file.
+
+        The workspace rules (/SCOPE.md, /raw/, ...) are anchored to the repo
+        root; an unanchored `SCOPE.md` once matched scope.md on a
+        case-insensitive filesystem and silently kept a reference out of git.
+        """
+        import shutil
+        if not shutil.which("git") or not (ROOT / ".git").exists():
+            self.skipTest("git not available")
+        skills = ROOT / "skills"
+        for path in skills.rglob("*"):
+            if not path.is_file():
+                continue
+            r = subprocess.run(
+                ["git", "-C", str(ROOT), "check-ignore", "-q", str(path)],
+                capture_output=True)
+            self.assertNotEqual(r.returncode, 0,
+                                f"{path.relative_to(ROOT)} is gitignored")
+
     def test_hunt_stems_exist(self):
         hunt = ROOT / "skills" / "hx-hunt" / "references" / "hunting"
         stems = {p.stem for p in hunt.glob("hunt-*.md")}

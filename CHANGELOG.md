@@ -153,6 +153,15 @@ Second adversarial review (R2-1 to R2-5); all fixed with regression coverage.
   and has consistent spacing; the last stale brand reference is renamed; the
   installer summary reports skills and commands separately.
 
+### Fixed (silently ignored scope.md)
+
+- **Anchored workspace ignore rules.** The repo `.gitignore` had unanchored
+  workspace patterns (`SCOPE.md`, `raw/`, ...). On a case-insensitive filesystem
+  `SCOPE.md` matched `skills/hirox/references/scope.md`, so the merged scope
+  reference was never committed while `scope-contract.md` was deleted. The
+  workspace rules are now anchored to the repo root, `scope.md` is tracked, and
+  `tests/test_install.py` asserts no shipped skill file is gitignored.
+
 ### Fixed (follow-up nits)
 
 - **Unsafe-shape fallback in `coverage set`.** `_scope_candidate_check` now stops

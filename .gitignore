@@ -8,18 +8,20 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# A hiroX workspace created in this directory (private target data)
-engagement.json
-SCOPE.md
-STATE.md
-STATE.json
-blackboard/
-raw/
-hunt/
-reports/
-dig/
-sensitive/
-evidence/
+# A hiroX workspace created in this directory (private target data).
+# Anchored to the repo root so shipped files with similar names (for example
+# skills/hirox/references/scope.md) are never ignored.
+/engagement.json
+/SCOPE.md
+/STATE.md
+/STATE.json
+/blackboard/
+/raw/
+/hunt/
+/reports/
+/dig/
+/sensitive/
+/evidence/
 
 # Internal review notes (not part of the released pack)
-REVIEW_FEEDBACK.md
+/REVIEW_FEEDBACK.md
