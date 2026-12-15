@@ -515,6 +515,98 @@ CWE-639
         self.assertEqual(code, 4)
         self.assertIn("open in another process", err)
 
+    # ---------------- R2-1: encoded/traversal/double-encoded paths ----------------
+
+    def test_deny_rule_survives_encoded_and_traversal_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "app.acme.com")
+            run("--workspace", ws, "scope", "add", "--deny", "https://app.acme.com/admin")
+            for bad in ("https://app.acme.com/admin/%2e/users",
+                        "https://app.acme.com/admin/foo%2fbar",
+                        "https://app.acme.com/admin/..;/users",
+                        "https://app.acme.com/admin/../admin/users",
+                        "https://app.acme.com/admin;jsessionid=1/users"):
+                self.assertEqual(run("--workspace", ws, "scope", "check", bad)[0], 2, bad)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://app.acme.com/public")[0], 0)
+
+    def test_allow_rule_denies_double_encoded_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "https://app.acme.com/app")
+            for bad in ("https://app.acme.com/app/%252e%252e/admin",
+                        "https://app.acme.com/app/test%252f..%252fadmin"):
+                self.assertEqual(run("--workspace", ws, "scope", "check", bad)[0], 2, bad)
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://app.acme.com/app/ok")[0], 0)
+
+    # ---------------- R2-2: coverage must not bypass path-scoped deny ----------------
+
+    def test_coverage_respects_path_scoped_deny(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            run("--workspace", ws, "init", "--name", "x", "--target", "other.test")
+            run("--workspace", ws, "scope", "add", "--allow", "*.acme.com")
+            run("--workspace", ws, "scope", "add", "--deny", "https://api.acme.com/admin")
+            run("--workspace", ws, "op", "add", "--method", "GET",
+                "--url", "https://api.acme.com/admin/users/1")
+            self.assertEqual(run("--workspace", ws, "scope", "check",
+                                 "https://api.acme.com/admin/users/1")[0], 2)
+            code, _, _ = run("--workspace", ws, "coverage", "set",
+                             "--class", "idor", "--shape", "/admin/users/{id}",
+                             "--host", "api.acme.com", "--verdict", "tested",
+                             "--evidence", "raw/x")
+            self.assertEqual(code, 2)
+
+    # ---------------- R2-4: intent claim is exclusive ----------------
+
+    def test_intent_claim_without_owner_and_after_done_fails(self):
+        run("--workspace", self.ws, "intent", "add", "--title", "t", "--class", "xss")
+        self.assertEqual(run("--workspace", self.ws, "intent", "claim", "I-001",
+                             "--owner", "w1")[0], 0)
+        code, _, err = run("--workspace", self.ws, "intent", "claim", "I-001")
+        self.assertEqual(code, 4)
+        self.assertIn("already claimed", err)
+        rows = [json.loads(l) for l in
+                (self.ws / "blackboard" / "intents.jsonl").read_text().splitlines()
+                if l.strip()]
+        self.assertEqual(rows[0]["owner"], "w1")
+        # Self-reclaim is idempotent.
+        self.assertEqual(run("--workspace", self.ws, "intent", "claim", "I-001",
+                             "--owner", "w1")[0], 0)
+        run("--workspace", self.ws, "intent", "done", "I-001", "--result", "r")
+        code, _, err = run("--workspace", self.ws, "intent", "claim", "I-001",
+                           "--owner", "w2")
+        self.assertEqual(code, 4)
+        self.assertIn("already done", err)
+
+    # ---------------- R2-5: polish ----------------
+
+    def test_cross_disposition_triage_does_not_stack_prefixes(self):
+        run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
+            "MEDIUM", "--class", "xss", "--asset", "https://acme.com/")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "NA", "--severity", "LOW", "--reason", "low")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "MERGED", "--severity", "MEDIUM", "--reason", "dup",
+            "--merged-into", "reports/REPORT-09.md")
+        self.assertTrue((self.ws / "reports" / "MERGED-REPORT-01.md").is_file())
+        names = [p.name for p in (self.ws / "reports").rglob("*REPORT-01.md")]
+        self.assertEqual(sorted(names), ["MERGED-REPORT-01.md"])
+
+    def test_immunefi_template_sections(self):
+        code, _, err = run("--workspace", self.ws, "report", "new", "--title", "T",
+                           "--severity", "HIGH", "--class", "xss",
+                           "--asset", "https://acme.com/", "--template", "immunefi")
+        self.assertEqual(code, 0, err)
+        text = (self.ws / "reports" / "REPORT-01.md").read_text()
+        self.assertIn("## Root Cause and Attack Path", text)
+        self.assertNotIn("## Vulnerability Details", text)
+        self.assertIn("monitoring step.\n\n## References", text)
+
     # ---------------- P0-4: multi-surface eligibility ----------------
 
     def test_idor_endpoints_are_eligible_for_access_control(self):
@@ -622,17 +714,25 @@ CWE-639
     def test_duplicate_finding_report_ownership_rejected(self):
         run("--workspace", self.ws, "report", "new", "--title", "A", "--severity",
             "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        # A second finding must not claim a report another finding owns.
         code, _, err = run("--workspace", self.ws, "finding", "add", "--title", "B",
                            "--severity", "HIGH", "--class", "xss",
                            "--asset", "https://acme.com/",
                            "--report", "reports/REPORT-01.md")
-        # `finding add` is allowed to record provenance, but `report new` must not
-        # create a second report for the same finding.
-        self.assertEqual(code, 0, err)
+        self.assertEqual(code, 4)
+        self.assertIn("already owned by F-001", err)
+        # `report new --finding` must not create a second report either.
         code, _, err = run("--workspace", self.ws, "report", "new",
                            "--finding", "F-001")
         self.assertEqual(code, 4)
         self.assertIn("already has a report", err)
+        # `finding update --report` is guarded the same way.
+        run("--workspace", self.ws, "finding", "add", "--title", "C",
+            "--severity", "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        code, _, err = run("--workspace", self.ws, "finding", "update", "F-002",
+                           "--report", "reports/REPORT-01.md")
+        self.assertEqual(code, 4)
+        self.assertIn("already owned by F-001", err)
 
     # ---------------- P1-5: lint regressions ----------------
 

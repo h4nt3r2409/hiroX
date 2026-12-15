@@ -129,6 +129,30 @@ fixed with regression coverage.
 - **Missing `reports/`.** `hx report new` recreates the directory instead of
   crashing and leaving an orphan finding.
 
+### Fixed (audit round 3)
+
+Second adversarial review (R2-1 to R2-5); all fixed with regression coverage.
+
+- **Encoded path scope bypass.** Path normalization now decodes iteratively
+  until stable, rejects unresolved percent-escapes, and `check_scope` fails
+  closed on any unsafe target path before evaluating rules. A path-scoped DENY
+  can no longer be bypassed by a broader host ALLOW, and double-encoded
+  traversals are denied against URL-prefix ALLOW rules.
+- **Coverage scope bypass.** When an operation has a URL, only that URL is
+  checked; a more specific deny is never overridden by a coarser candidate.
+  Coverage set reads state inside one lock.
+- **HAR sanitizer cookies.** Every cookie value is redacted unconditionally
+  (JSESSIONID, PHPSESSID, connect.sid, csrftoken, __Host-session,
+  ASP.NET_SessionId), and form-urlencoded POST bodies are scrubbed.
+- **Intent claims and lock tokens.** Claiming a done/dropped intent or
+  claiming someone else's intent without the matching owner fails with exit 4;
+  lock tokens include pid, thread id, and a uuid.
+- **Polish.** Duplicate report ownership is rejected on `finding add` and
+  `finding update`; NA/MERGED triage prefixes no longer stack and MERGED always
+  lands under `reports/`; the Immunefi template no longer duplicates Summary
+  and has consistent spacing; the last stale brand reference is renamed; the
+  installer summary reports skills and commands separately.
+
 ### Not applied
 
 - **P3 skill consolidation.** Still 20 skills. Consolidating them changes the

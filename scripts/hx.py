@@ -24,8 +24,10 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
+import uuid
 from urllib.parse import parse_qsl, urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
@@ -282,7 +284,7 @@ def workspace_lock(ws: Path, timeout: float = 30.0):
     start = time.monotonic()
     delay = 0.01
     fd = None
-    token = f"{os.getpid()}:{time.time_ns()}"
+    token = f"{os.getpid()}:{threading.get_ident()}:{uuid.uuid4().hex}"
     while fd is None:
         if time.monotonic() - start > timeout:
             raise BfError(
@@ -440,31 +442,42 @@ def _url_parts(value: str):
 
 
 _PATH_ENCODED_SEP = re.compile(r"%2f|%5c|%2e", re.I)
+_PERCENT_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
 
 
 def _safe_url_path(path: str) -> str:
     """Decode and normalize a URL path for boundary comparison.
 
     A path is rejected outright when its decoded form contains an encoded
-    separator, a matrix/param separator (`;`), a backslash, or a `..` segment.
-    That is deliberately conservative: a scope check must not authorize a path
-    the origin might resolve somewhere else.
+    separator, a matrix/param separator (`;`), a backslash, a `..` segment,
+    or an encoding layer that keeps changing after repeated decoding. That is
+    deliberately conservative: a scope check must not authorize a path the
+    origin might resolve somewhere else.
     """
     raw = path or "/"
-    decoded = urllib.parse.unquote(raw)
-    if "\\" in decoded or ";" in decoded:
-        raise ValueError("unsafe path separator")
-    if re.search(r"(^|/)\.\.($|/)", decoded):
-        raise ValueError("path traversal")
-    if _PATH_ENCODED_SEP.search(raw):
-        # Encoded separators/dots would let the origin decode into a different
-        # path than the one we compare.
-        raise ValueError("encoded path metacharacter")
-    normalized = posixpath.normpath("/" + decoded.lstrip("/"))
+    current = raw
+    for _ in range(5):
+        if "\\" in current or ";" in current:
+            raise ValueError("unsafe path separator")
+        if re.search(r"(^|/)\.\.($|/)", current):
+            raise ValueError("path traversal")
+        if _PATH_ENCODED_SEP.search(current):
+            raise ValueError("encoded path metacharacter")
+        decoded = urllib.parse.unquote(current)
+        if decoded == current:
+            break
+        current = decoded
+    else:
+        raise ValueError("path encoding did not stabilize")
+    # Anything still looking like a percent-escape is unresolvable; reject it
+    # rather than guess how the origin will interpret it.
+    if _PERCENT_ESCAPE.search(current):
+        raise ValueError("unresolved percent escape")
+    normalized = posixpath.normpath("/" + current.lstrip("/"))
     return "/" if normalized == "/." else normalized
 
 
-def _normalized_path(path: str) -> str:
+def _normalized_path(path: str):
     try:
         return _safe_url_path(path)
     except ValueError:
@@ -540,6 +553,12 @@ def check_scope(eng: dict, target: str) -> tuple[bool, str, dict | None]:
     allow = scope.get("allow", [])
     deny = scope.get("deny", [])
     host, full = _host_of(target)
+    # Fail closed on unsafe URL paths before any rule is evaluated. Otherwise a
+    # path-scoped DENY rule returns False for a path it cannot normalize, and a
+    # broader host ALLOW rule would authorize the request.
+    parts = _url_parts(full)
+    if parts is not None and _normalized_path(parts.path) is None:
+        return False, "denied: unsafe path in target", None
     for rule in deny:
         pat = str(rule.get("pattern", ""))
         if pat.startswith("!"):
@@ -1407,14 +1426,18 @@ def cmd_intent(args) -> int:
                 raise BfError(f"intent not found: {args.id}")
             mapping = {"claim": "claimed", "done": "done",
                        "block": "blocked", "drop": "dropped"}
-            # A claim is a compare-and-set: never hand one intent to two workers.
-            if (args.intent_cmd == "claim"
-                    and intent.get("state") in ("claimed", "running")
-                    and intent.get("owner")
-                    and args.owner
-                    and intent.get("owner") != args.owner):
-                raise BfError(
-                    f"intent {args.id} is already claimed by {intent.get('owner')}", 4)
+            # A claim is a compare-and-set: never hand one intent to two workers,
+            # reopen a terminal intent, or let an empty --owner steal a claim.
+            if args.intent_cmd == "claim":
+                state = intent.get("state")
+                if state in ("done", "dropped"):
+                    raise BfError(
+                        f"intent {args.id} is already {state}; cannot claim", 4)
+                if state in ("claimed", "running"):
+                    owner = intent.get("owner") or ""
+                    if not args.owner or args.owner != owner:
+                        raise BfError(
+                            f"intent {args.id} is already claimed by {owner or '(unknown)'}", 4)
             intent["state"] = mapping[args.intent_cmd]
             intent["updated_at"] = now()
             if args.intent_cmd == "claim":
@@ -1644,6 +1667,32 @@ def cmd_op(args) -> int:
 # coverage
 # ---------------------------------------------------------------------------
 
+def _scope_candidate_check(eng: dict, candidates: list[str]):
+    """Evaluate scope candidates with deny-wins semantics.
+
+    An explicit deny (a matching deny rule or a negated allow rule) on any
+    candidate rejects the whole request, so a coarser candidate can never
+    override a more specific deny. Only when no candidate is denied and at
+    least one is allowed does the check pass.
+    """
+    last_reason = "no allow rule matched (default deny)"
+    allowed_reason = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        ok, reason, rule = check_scope(eng, candidate)
+        if ok:
+            if allowed_reason is None:
+                allowed_reason = reason
+            continue
+        if rule is not None:
+            return False, reason
+        last_reason = reason
+    if allowed_reason is not None:
+        return True, allowed_reason
+    return False, last_reason
+
+
 def cmd_coverage(args) -> int:
     ws = ws_from(args)
     eng = ensure_ws(ws)
@@ -1655,46 +1704,40 @@ def cmd_coverage(args) -> int:
             raise BfError(f"unknown verdict: {args.verdict}")
         shape = clean_shape(args.shape)
         host = (args.host or "").lower()
-        op = None
         with workspace_lock(ws):
+            eng = ensure_ws(ws)
             ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
-        if not host:
-            op = next((o for o in ops if o.get("shape") == shape), None)
-            if op:
-                host = str(op.get("host") or host_of_url(str(op.get("url", "")))).lower()
-        else:
-            op = next((o for o in ops
-                       if o.get("shape") == shape
-                       and str(o.get("host") or host_of_url(str(o.get("url", "")))).lower() == host),
-                      None)
-        if shape in ("global", "*"):
-            pass  # a target-wide not_applicable row is not host-scoped
-        elif not host:
-            raise BfError(
-                "coverage set needs --host (or a matching operation) so the "
-                "scope gate can check the target", 4)
-        else:
-            # Check the exact operation URL first (scheme included), then the
-            # host, then the host+path. Never try a scheme the operation did not
-            # use: an http-only rule must not authorize https coverage.
-            scheme = None
-            if op and "://" in str(op.get("url", "")):
-                scheme = urlsplit(str(op.get("url"))).scheme.lower()
-            candidates = [str(op.get("url", "")) if op else "",
-                          host]
-            if scheme:
-                candidates.append(f"{scheme}://{host}{shape.split('?', 1)[0]}")
-            ok, reason = False, "no allow rule matched (default deny)"
-            for candidate in candidates:
-                if not candidate:
-                    continue
-                ok2, reason2, _ = check_scope(eng, candidate)
-                if ok2:
-                    ok, reason = True, reason2
-                    break
-            if not ok:
-                raise BfError(f"scope denied for {host}: {reason}", 2)
-        with workspace_lock(ws):
+            op = None
+            if not host:
+                op = next((o for o in ops if o.get("shape") == shape), None)
+                if op:
+                    host = str(op.get("host") or host_of_url(str(op.get("url", "")))).lower()
+            else:
+                op = next((o for o in ops
+                           if o.get("shape") == shape
+                           and str(o.get("host") or host_of_url(str(o.get("url", "")))).lower() == host),
+                          None)
+            if shape not in ("global", "*"):
+                if not host:
+                    raise BfError(
+                        "coverage set needs --host (or a matching operation) so the "
+                        "scope gate can check the target", 4)
+                op_url = str(op.get("url", "")) if op else ""
+                if op_url:
+                    # The operation has a URL: check that exact URL and nothing
+                    # coarser. A path-scoped deny rule on it must not be bypassed
+                    # by falling back to the bare host.
+                    candidates = [op_url]
+                else:
+                    path_part = shape.split("?", 1)[0] if shape.startswith("/") else ""
+                    candidates = []
+                    if path_part:
+                        candidates += [f"https://{host}{path_part}",
+                                       f"http://{host}{path_part}"]
+                    candidates.append(host)
+                ok, reason = _scope_candidate_check(eng, candidates)
+                if not ok:
+                    raise BfError(f"scope denied for {host}: {reason}", 2)
             rows = read_jsonl(path)
             row = {
                 "id": next_id(rows, "CV"), "class": vulnclass, "shape": shape,
@@ -1791,6 +1834,20 @@ def cmd_coverage(args) -> int:
 # findings and reports
 # ---------------------------------------------------------------------------
 
+def _report_owned_by_other(ws: Path, rows: list[dict], report_rel: str,
+                           own_id: str = "") -> str:
+    if not report_rel:
+        return ""
+    target = str((ws / report_rel).resolve())
+    for row in rows:
+        if row.get("id") == own_id:
+            continue
+        rel = row.get("report")
+        if rel and str((ws / rel).resolve()) == target:
+            return str(row.get("id"))
+    return ""
+
+
 def cmd_finding(args) -> int:
     ws = ws_from(args)
     ensure_ws(ws)
@@ -1805,6 +1862,11 @@ def cmd_finding(args) -> int:
             fid = args.id or next_id(rows, "F")
             if any(f.get("id") == fid for f in rows):
                 raise BfError(f"finding already exists: {fid}")
+            if args.report:
+                owner = _report_owned_by_other(ws, rows, args.report)
+                if owner:
+                    raise BfError(
+                        f"report already owned by {owner}: {args.report}", 4)
             row = {
                 "id": fid, "title": args.title, "severity": sev,
                 "class": args.cls or "", "asset": args.asset or "",
@@ -1857,6 +1919,11 @@ def cmd_finding(args) -> int:
                 if sev not in SEVERITIES:
                     raise BfError(f"severity must be one of {SEVERITIES}")
                 finding["severity"] = sev
+            if args.report:
+                owner = _report_owned_by_other(ws, rows, args.report, own_id=args.id)
+                if owner:
+                    raise BfError(
+                        f"report already owned by {owner}: {args.report}", 4)
             for field in ("title", "asset", "report", "dig"):
                 value = getattr(args, field, None)
                 if value:
@@ -1945,15 +2012,20 @@ def cmd_finding(args) -> int:
             elif decision == "NA":
                 dest_dir = ws / "reports" / "NA-DISPROVED"
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                dest = dest_dir / ("NA-" + report.name)
+                base = re.sub(r"^(?:NA-|MERGED-)+", "", report.name)
+                dest = dest_dir / ("NA-" + base)
                 shutil.move(str(report), str(dest))
                 finding["status"] = "rejected"
                 finding["dig"] = ""
                 finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
             elif decision == "MERGED":
-                new_name = "MERGED-" + report.name
-                dest = report.with_name(new_name)
-                report.rename(dest)
+                # A MERGED report always lives directly under reports/, never
+                # inside NA-DISPROVED/, and prefixes never stack.
+                base = re.sub(r"^(?:NA-|MERGED-)+", "", report.name)
+                dest = ws / "reports" / ("MERGED-" + base)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if report.resolve() != dest.resolve():
+                    shutil.move(str(report), str(dest))
                 finding["status"] = "duplicate"
                 finding["dig"] = ""
                 finding["report"] = str(dest.relative_to(ws)).replace("\\", "/")
@@ -2039,13 +2111,14 @@ State the exact Immunefi impact category and the funds or state at risk.
 - Commit:
 - File/function/line:
 
-## Vulnerability Details
+## Root Cause and Attack Path
 
 Root cause and the full attack path, including preconditions.
 
 ## Recommendation
 
 Concrete fix, and any migration or monitoring step.
+
 """
     return ""
 

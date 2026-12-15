@@ -288,7 +288,8 @@ def main() -> int:
     log.append(f"validated {len(skills)} skills")
 
     project = args.project.resolve()
-    installed = 0
+    installed_skills = 0
+    installed_commands = 0
     for target in resolve_targets(args.target):
         info = TARGETS[target]
         dest_root = (info["user"]() if args.scope == "user"
@@ -298,11 +299,11 @@ def main() -> int:
             result = copy_skill(
                 skill, dest_root, args.link, args.force, args.dry_run, log)
             if result in ("installed", "would"):
-                installed += 1
+                installed_skills += 1
         n_cmd = install_commands(target, args.scope, project, args.force,
                                  args.dry_run, log)
         if n_cmd:
-            installed += n_cmd
+            installed_commands += n_cmd
         if target == "hermes" and args.scope == "user":
             log.append("Hermes: ensure ~/.hermes/skills is enabled in config.yaml "
                        "(skills.external_dirs can add other roots)")
@@ -313,10 +314,16 @@ def main() -> int:
         install_refs(args.dry_run, log)
 
     if args.json:
-        print(json.dumps({"installed": installed, "log": log}, indent=2))
+        print(json.dumps({"installed_skills": installed_skills,
+                          "installed_commands": installed_commands,
+                          "log": log}, indent=2))
     else:
         print("\n".join(log))
-        print(f"\n{'would install' if args.dry_run else 'installed'} {installed} skill copies")
+        summary = (f"{'would install' if args.dry_run else 'installed'} "
+                   f"{installed_skills} skill copies")
+        if installed_commands:
+            summary += f" and {installed_commands} commands"
+        print("\n" + summary)
         if not args.dry_run:
             print("restart the agent session (or rescan skills) to pick them up")
     return 0

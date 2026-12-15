@@ -100,6 +100,15 @@ def scrub_params(items):
             p["value"] = REDACTED
 
 
+def scrub_cookies(items):
+    # Every cookie value is a session/credential; redact all of them, keeping
+    # only the cookie name. Standard names (JSESSIONID, PHPSESSID, connect.sid,
+    # csrftoken, __Host-session, ASP.NET_SessionId) are not in SENSITIVE_PARAMS.
+    for c in items or []:
+        if "value" in c:
+            c["value"] = REDACTED
+
+
 def scrub_url(url):
     try:
         parts = urlsplit(url)
@@ -130,17 +139,24 @@ def main(src, dst):
         scrub_headers(req.get("headers", []))
         scrub_headers(res.get("headers", []))
         scrub_params(req.get("queryString", []))
-        scrub_params(req.get("cookies", []))
-        scrub_params(res.get("cookies", []))
+        scrub_cookies(req.get("cookies", []))
+        scrub_cookies(res.get("cookies", []))
         if req.get("url"):
             req["url"] = scrub_url(req["url"])
         post = req.get("postData", {}) or {}
         scrub_params(post.get("params", []))
-        if "text" in post and post.get("mimeType", "").startswith("application/json"):
+        mime = str(post.get("mimeType", "")).lower()
+        if "text" in post and mime.startswith("application/json"):
             try:
                 post["text"] = json.dumps(scrub_json(json.loads(post["text"])))
             except json.JSONDecodeError:
                 pass
+        elif "text" in post and "application/x-www-form-urlencoded" in mime:
+            # HTML login forms and classic POST bodies carry the password here.
+            pairs = parse_qsl(post["text"], keep_blank_values=True)
+            post["text"] = urlencode(
+                [(k, REDACTED if k.lower() in SENSITIVE_PARAMS else v)
+                 for k, v in pairs])
     with open(dst, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
     print(f"wrote {dst}; inspect request.postData and response.content by hand")

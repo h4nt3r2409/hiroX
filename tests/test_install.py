@@ -95,6 +95,72 @@ class FrontmatterTest(unittest.TestCase):
         self.assertEqual(meta["license"], "MIT")
 
 
+class HarSanitizerTest(unittest.TestCase):
+    """Extract the sanitize-har script embedded in evidence.md and run it."""
+
+    @staticmethod
+    def _script():
+        md = (ROOT / "skills" / "hx-report" / "references" / "evidence.md").read_text(
+            encoding="utf-8")
+        start = md.index("```python\n") + len("```python\n")
+        end = md.index("```", start)
+        return md[start:end]
+
+    def test_cookie_and_header_values_are_redacted(self):
+        import json
+        import subprocess
+        import sys
+        script = self._script()
+        har = {
+            "log": {"entries": [{
+                "request": {
+                    "url": "https://app.acme.com/login?token=abc&page=1",
+                    "headers": [
+                        {"name": "Cookie", "value": "JSESSIONID=SECRET1"},
+                        {"name": "Authorization", "value": "Bearer SECRET2"},
+                        {"name": "X-Api-Key", "value": "KEY3"},
+                        {"name": "X-Normal", "value": "keep"},
+                    ],
+                    "cookies": [
+                        {"name": "JSESSIONID", "value": "SECRET1"},
+                        {"name": "PHPSESSID", "value": "SECRET4"},
+                        {"name": "connect.sid", "value": "SECRET5"},
+                        {"name": "csrftoken", "value": "SECRET6"},
+                        {"name": "__Host-session", "value": "SECRET7"},
+                        {"name": "ASP.NET_SessionId", "value": "SECRET8"},
+                    ],
+                    "queryString": [{"name": "token", "value": "abc"},
+                                    {"name": "page", "value": "1"}],
+                    "postData": {
+                        "mimeType": "application/x-www-form-urlencoded",
+                        "text": "email=a%40b.test&password=SECRETPW&keep=yes",
+                    },
+                },
+                "response": {
+                    "headers": [{"name": "Set-Cookie", "value": "JSESSIONID=SECRET9"}],
+                    "cookies": [{"name": "laravel_session", "value": "SECRET10"}],
+                },
+            }]}
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.har"
+            dst = Path(tmp) / "out.har"
+            src.write_text(json.dumps(har), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-c", script, str(src), str(dst)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = json.loads(dst.read_text(encoding="utf-8"))
+            raw = json.dumps(out)
+            for secret in ("SECRET1", "SECRET2", "KEY3", "SECRET4", "SECRET5",
+                           "SECRET6", "SECRET7", "SECRET8", "SECRET9", "SECRET10",
+                           "SECRETPW"):
+                self.assertNotIn(secret, raw, f"{secret} leaked")
+            entry = out["log"]["entries"][0]
+            self.assertEqual(entry["request"]["headers"][3]["value"], "keep")
+            self.assertIn("page=1", raw)
+            self.assertIn("keep=yes", raw)
+
+
 class DryRunTest(unittest.TestCase):
     def run_install(self, *args):
         return subprocess.run(
@@ -128,6 +194,12 @@ class DryRunTest(unittest.TestCase):
             commands = Path(tmp) / ".claude" / "commands"
             self.assertTrue((commands / "hunt.md").is_file())
             self.assertTrue((commands / "hx-status.md").is_file())
+
+    def test_summary_separates_skills_and_commands(self):
+        result = self.run_install("--target", "claude", "--scope", "user")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("20 skill copies", result.stdout)
+        self.assertIn("3 commands", result.stdout)
 
     def test_bad_target(self):
         result = subprocess.run(
