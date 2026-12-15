@@ -84,6 +84,22 @@ class ReferenceResolutionTest(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0,
                                 f"{path.relative_to(ROOT)} is gitignored")
 
+    def test_method_files_carry_precedence_banner(self):
+        methods = ROOT / "skills" / "hx-hunt" / "references" / "methods"
+        files = [p for p in methods.glob("*.md") if p.name != "README.md"]
+        self.assertGreaterEqual(len(files), 15)
+        for path in files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            self.assertIn("**hiroX precedence:**", text, path.name)
+            self.assertGreater(text.index("**hiroX precedence:**"), text.index("-->"),
+                               f"{path.name}: banner must be outside the HTML comment")
+
+    def test_orphan_reference_files_are_linked(self):
+        report = (ROOT / "skills" / "hx-report" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("references/templates.md", report)
+        hunt = (ROOT / "skills" / "hx-hunt" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("references/routing.md", hunt)
+
     def test_hunt_stems_exist(self):
         hunt = ROOT / "skills" / "hx-hunt" / "references" / "hunting"
         stems = {p.stem for p in hunt.glob("hunt-*.md")}

@@ -4,8 +4,12 @@
 requests and never reads the contents of `sensitive/`.
 
 Global flags: `--workspace PATH`, `--json`. Workspace resolution order:
-explicit `--workspace`, then current directory if it contains `engagement.json`,
-then `$HX_WORKSPACE`, then current directory.
+explicit `--workspace`, then the current directory or nearest ancestor that
+contains `engagement.json`, then `$HX_WORKSPACE`, then the current directory.
+So `hx` works from inside a workspace subdirectory (`dig/<SEVERITY>-<slug>/vN/`,
+`raw/`, `hunt/`, `reports/`). `hx init` is the exception: it targets
+`--workspace` or the current directory directly and never walks up, so it cannot
+overwrite an enclosing engagement.
 Exit codes: `0` ok, `2` scope denied, `3` gate failed, `4` validation/state
 error, `5` usage.
 
@@ -189,11 +193,18 @@ hx finding triage F-002 --decision CANDIDATE --severity MEDIUM \
   --prerequisite "Attacker-visible source for victim document UUID" \
   --p07-tests "list, search, share UI, public profile, GraphQL node(id:)" \
   --disproof-stop "All listed sources fail" --validation-constraint NONE
+hx report list --untriaged                # the p06 triage queue
 hx finding status F-001 --status validated
+hx finding status F-001 --status needs_evidence   # P09/P08 gap: route back to p07/p08
 hx finding update F-001 --severity HIGH   # after a corrected gate assessment
 hx finding gate F-001
 hx finding path F-001
 ```
+
+Finding statuses: `candidate`, `dig`, `validated`, `verified`, `needs_evidence`,
+`passed`, `rejected`, `duplicate`. `needs_evidence` records a proof gap; the p09
+gate fails while any finding is `needs_evidence` or its `P09-TRIAGE-GATE.md`
+decision is `NEEDS-EVIDENCE`, and `hx next` routes it back to the evidence gap.
 
 `finding triage` rewrites the `<!-- TRIAGE -->` block, creates
 `dig/<SEVERITY>-<slug>/v1/report.md` for DIG/CANDIDATE, moves NA reports to
@@ -216,7 +227,7 @@ hx selftest
 
 | Message | Meaning | Fix |
 |---|---|---|
-| `not a hiroX workspace` | no `engagement.json` | `hx init` in the workspace root |
+| `not a hiroX workspace` | no `engagement.json` in cwd or ancestors | `hx init --workspace <dir>`, or check `hx workspaces` |
 | `scope file not found` | bad `--scope-file` path | use an absolute path or place it in the workspace |
 | `unknown class` | class key not in the matrix | use a key or alias from `classes.md` |
 | `phase ... gate FAIL` | missing artifacts | read the list, finish them, re-run |

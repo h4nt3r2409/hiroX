@@ -1,5 +1,8 @@
 # Evidence packaging and redaction
 
+Platform packaging, redaction examples, and `sanitize-har.py`. For the core proof
+standards and storage layout, see `hirox/references/evidence.md`.
+
 ## The proof set
 
 For a submission-ready finding:

@@ -137,6 +137,8 @@ PHASE_ALIASES = {
     "08a": "p08a", "9": "p09", "09": "p09", "10": "p10",
 }
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+FINDING_STATUSES = ("candidate", "dig", "validated", "verified",
+                    "needs_evidence", "passed", "rejected", "duplicate")
 VERDICTS = {"tested", "blocked", "not_applicable", "partial"}
 # "partial" records unfinished work; it never closes a class or an operation.
 TERMINAL_VERDICTS = {"tested", "blocked", "not_applicable"}
@@ -188,12 +190,15 @@ def now() -> str:
 def ws_from(args) -> Path:
     explicit = getattr(args, "workspace", None)
     if explicit:
-        return Path(explicit).resolve()
+        return Path(explicit).expanduser().resolve()
     cwd = Path.cwd().resolve()
-    # A workspace in the current directory always beats a stale $HX_WORKSPACE
-    # inherited from another program's terminal or session.
-    if (cwd / "engagement.json").is_file():
-        return cwd
+    # Walk up from the current directory to the nearest enclosing workspace.
+    # Commands then work from inside a workspace subdirectory such as
+    # dig/<SEVERITY>-<slug>/vN/, raw/, hunt/, or reports/. A local workspace
+    # always beats a stale $HX_WORKSPACE inherited from another program.
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / "engagement.json").is_file():
+            return candidate
     env_ws = os.environ.get("HX_WORKSPACE")
     if env_ws:
         return Path(env_ws).resolve()
@@ -731,7 +736,11 @@ evidence/
 
 
 def cmd_init(args) -> int:
-    ws = ws_from(args)
+    # `init` targets --workspace or the current directory directly. It never
+    # walks up to an ancestor workspace, so initializing inside a subfolder of
+    # an existing workspace cannot mutate the parent engagement.
+    explicit = getattr(args, "workspace", None)
+    ws = Path(explicit).expanduser().resolve() if explicit else Path.cwd().resolve()
     eng_path = ws / "engagement.json"
     if eng_path.exists() and not args.force:
         raise BfError(f"workspace already initialized: {ws} (use --force to overwrite)")
@@ -917,7 +926,7 @@ def cmd_status(args) -> int:
         "coverage": {"terminal_rows": gaps["terminal_rows"], "class_gaps": len(gaps["class_gaps"])},
         "findings": {
             s: sum(1 for f in findings if f.get("status") == s)
-            for s in ("candidate", "dig", "validated", "verified", "passed", "rejected", "duplicate")
+            for s in FINDING_STATUSES
         },
         "gate": {"phase": gate_phase, "pass": not gate_fails, "failures": gate_fails},
     }
@@ -948,17 +957,39 @@ def next_actions(ws: Path, eng: dict) -> list[str]:
     ops = read_jsonl(ws / "blackboard" / "operations.jsonl")
     if not ops:
         actions.append("Run phase p00 recon: `hirox` phase-00-recon (no operations recorded yet)")
-    if eng.get("access_mode", "UNKNOWN") == "UNKNOWN":
+    access_known = eng.get("access_mode", "UNKNOWN") != "UNKNOWN"
+    if not access_known:
         actions.append("Record access mode: run phase p01 access (`hirox`) (RICH / PARTIAL / UNAUTH)")
     gaps = coverage_gaps(ws)
     if ops and gaps["class_gaps"]:
         sample = ", ".join(gaps["class_gaps"][:8])
         actions.append(f"Close coverage classes with no verdict: {sample}")
+    coverage_complete = bool(ops) and not gaps["class_gaps"] and not gaps["untested_ops"]
+    if (coverage_complete and access_known
+            and not (ws / "hunt" / "CLOSEOUT.md").is_file()):
+        actions.append("Run phase p03 closeout: write hunt/CLOSEOUT.md and release resources (hirox phase-03-closeout)")
+
     findings = read_jsonl(ws / "blackboard" / "findings.jsonl")
+    untriaged_reports = _untriaged_reports(ws)
+    untriaged_findings = [f for f in findings
+                          if f.get("status") == "candidate"
+                          and not f.get("dig") and not f.get("triage")]
+    if untriaged_reports or untriaged_findings:
+        n = max(len(untriaged_reports), len(untriaged_findings))
+        actions.append(f"{n} untriaged finding(s)/report(s): run phase p06 triage "
+                       "(hirox phase-06-triage; see `hx report list --untriaged`)")
+
+    triaged_candidates = [f for f in findings
+                          if f.get("status") == "candidate"
+                          and (f.get("dig") or f.get("triage"))]
+    dig_findings = [f for f in findings if f.get("status") == "dig"]
+    if triaged_candidates or dig_findings:
+        actions.append(f"{len(triaged_candidates) + len(dig_findings)} finding(s) at "
+                       "dig/candidate (triaged): validate and escalate "
+                       "(hirox phase 07 validate-escalate)")
     for status, hint in (
-        ("candidate", "Resolve prerequisites and validate (hirox phase 07 validate-escalate)"),
-        ("dig", "Validate and escalate (hirox phase 07 validate-escalate)"),
         ("validated", "Independently verify (hirox phase 08 verify-escalate)"),
+        ("needs_evidence", "Close the recorded evidence gap and re-verify (hirox phases 07/08)"),
         ("verified", "Run the pre-gate pass and final gate (hirox phases 08a and 09)"),
         ("passed", "Run duplicate convergence (hirox phase 10)"),
     ):
@@ -1055,6 +1086,23 @@ def _report_files(ws: Path) -> list[Path]:
     if not reports.is_dir():
         return []
     return sorted(reports.glob("REPORT-*.md"))
+
+
+def _untriaged_reports(ws: Path) -> list[Path]:
+    """Reports at reports/ root with no triage block and no finding decision."""
+    findings_by_report = {}
+    for f in read_jsonl(ws / "blackboard" / "findings.jsonl"):
+        rel = f.get("report")
+        if rel:
+            findings_by_report[str((ws / rel).resolve())] = f
+    out = []
+    for p in _report_files(ws):
+        text = p.read_text(encoding="utf-8", errors="replace")
+        finding = findings_by_report.get(str(p.resolve()))
+        if "<!-- TRIAGE -->" in text or (finding and finding.get("triage")):
+            continue
+        out.append(p)
+    return out
 
 
 def latest_report(ws: Path, finding: dict) -> Path | None:
@@ -1197,6 +1245,14 @@ def gate_p02(ws: Path) -> list[str]:
     matrix = ws / "hunt" / "phase-02-coverage.md"
     if not matrix.is_file():
         fails.append("hunt/phase-02-coverage.md missing (run `hx coverage matrix --out ...`)")
+    else:
+        cov = ws / "blackboard" / "coverage.jsonl"
+        try:
+            if cov.is_file() and cov.stat().st_mtime > matrix.stat().st_mtime + 0.001:
+                fails.append("hunt/phase-02-coverage.md is older than the coverage ledger "
+                             "(re-run `hx coverage matrix --out hunt/phase-02-coverage.md`)")
+        except OSError:
+            pass
     for report in _report_files(ws):
         errors, _ = _lint_report(report, ws, strict=False)
         if errors:
@@ -1237,11 +1293,18 @@ def gate_p07(ws: Path) -> list[str]:
     fails = []
     for finding in read_jsonl(ws / "blackboard" / "findings.jsonl"):
         status = finding.get("status")
-        dig = ws / (finding.get("dig") or "")
+        if status not in ("dig", "candidate"):
+            continue
+        dig_rel = (finding.get("dig") or "").strip()
+        if not dig_rel:
+            fails.append(f"{finding.get('id')} has no dig folder "
+                         "(untriaged candidate; run phase p06 triage first)")
+            continue
+        dig = ws / dig_rel
         if status == "dig":
             if not (dig / "v2" / "report.md").is_file():
                 fails.append(f"{finding.get('id')} missing v2/report.md")
-        elif status == "candidate":
+        else:  # candidate
             resolved = any([
                 (dig / "v2" / "report.md").is_file(),
                 (dig / "v1" / "BLOCKED.md").is_file(),
@@ -1260,20 +1323,42 @@ def gate_p08(ws: Path) -> list[str]:
     return fails
 
 
+def _gate_decision(gate_path: Path) -> str:
+    """Return PASS / NEEDS-EVIDENCE / REJECTED from a P09 gate record, or ''."""
+    try:
+        text = gate_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    m = re.search(r"(?im)^##\s+Decision\s*$\s*(?:\n\s*)+([A-Z-]+)", text)
+    if not m:
+        return ""
+    return m.group(1).strip().upper()
+
+
 def gate_p09(ws: Path) -> list[str]:
     fails = []
     for finding in read_jsonl(ws / "blackboard" / "findings.jsonl"):
-        if finding.get("status") in ("verified", "passed"):
-            report = latest_report(ws, finding)
-            gate_dir = report.parent if report else ws / (finding.get("dig") or "")
-            gate = gate_dir / "P09-TRIAGE-GATE.md"
-            if not gate.is_file():
-                fails.append(f"{finding.get('id')} missing {gate.relative_to(ws)}")
-            report = latest_report(ws, finding)
-            if report and report.is_file():
-                errors, _ = _lint_report(report, ws)
-                if errors:
-                    fails.append(f"{finding.get('id')} report lint: {errors[0]}")
+        status = finding.get("status")
+        if status == "needs_evidence":
+            fails.append(f"{finding.get('id')} is needs_evidence; "
+                         "close the evidence gap before finishing p09")
+            continue
+        if status not in ("verified", "passed"):
+            continue
+        report = latest_report(ws, finding)
+        gate_dir = report.parent if report else ws / (finding.get("dig") or "")
+        gate = gate_dir / "P09-TRIAGE-GATE.md"
+        if not gate.is_file():
+            fails.append(f"{finding.get('id')} missing {gate.relative_to(ws)}")
+            continue
+        decision = _gate_decision(gate)
+        if decision == "NEEDS-EVIDENCE":
+            fails.append(f"{finding.get('id')} P09 decision is NEEDS-EVIDENCE; "
+                         "close the evidence gap before finishing p09")
+        if report and report.is_file():
+            errors, _ = _lint_report(report, ws)
+            if errors:
+                fails.append(f"{finding.get('id')} report lint: {errors[0]}")
     return fails
 
 
@@ -1954,8 +2039,7 @@ def cmd_finding(args) -> int:
         print(path.relative_to(ws) if path and path.is_absolute() else path or "")
         return 0 if path else 4
     if args.finding_cmd == "status":
-        if args.status not in ("candidate", "dig", "validated", "verified",
-                               "passed", "rejected", "duplicate"):
+        if args.status not in FINDING_STATUSES:
             raise BfError("invalid finding status")
         with workspace_lock(ws):
             rows = read_jsonl(path)
@@ -2282,17 +2366,8 @@ def cmd_report(args) -> int:
         return 0 if not errors else 3
     ensure_ws(ws)
     if args.report_cmd == "list":
-        findings_by_report = {}
-        for f in read_jsonl(ws / "blackboard" / "findings.jsonl"):
-            rel = f.get("report")
-            if rel:
-                findings_by_report[str((ws / rel).resolve())] = f
-        for p in _report_files(ws):
-            if args.untriaged:
-                text = p.read_text(encoding="utf-8", errors="replace")
-                finding = findings_by_report.get(str(p.resolve()))
-                if "<!-- TRIAGE -->" in text or (finding and finding.get("triage")):
-                    continue
+        reports = _untriaged_reports(ws) if args.untriaged else _report_files(ws)
+        for p in reports:
             print(p.relative_to(ws))
         return 0
     if args.report_cmd == "new":

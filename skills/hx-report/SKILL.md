@@ -19,6 +19,10 @@ chain to Medium+. Low/Info stays in the phase log unless it chains.
 
 ## The shape
 
+Full copy-pasteable templates for HackerOne, Bugcrowd, Intigriti, Immunefi, and
+a generic VDP, with the `HX-FINDING` machine block and evidence naming, are in
+`references/templates.md`.
+
 ```markdown
 # <Class> in <Surface> allows <Actor> to <Impact>
 
@@ -82,7 +86,8 @@ not in the title.
 
 ## Platform formats
 
-See `references/formats.md`:
+See `references/formats.md` for the per-platform field rules and severity
+mapping, and `references/templates.md` for ready-to-edit templates:
 
 - HackerOne: Summary, Steps to Reproduce, Impact, Supporting Material; CVSS 3.1.
 - Bugcrowd: VRT leaf, P1-P5 mapping, description, reproduction, impact,

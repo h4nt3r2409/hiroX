@@ -1,5 +1,9 @@
 # Evidence rules
 
+Core proof standards and storage layout. For platform packaging, redaction
+examples, screenshot discipline, and `sanitize-har.py`, see
+`hx-report/references/evidence.md`.
+
 Evidence is what makes a finding survive triage. A claim without a path is a
 rumor. A screenshot that was reconstructed is fraud. The standard is the same
 under every harness: capture the real request, the real response, and the real

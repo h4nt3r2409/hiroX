@@ -6,6 +6,8 @@ hiroX, and a hiroX write-back footer appended. Technical content is
 preserved. See THIRD_PARTY_NOTICES.md.
 -->
 
+> **hiroX precedence:** Adapted reference material only. The active `hirox` phase prompt, `hx-report`, `hx-arsenal`, and hiroX safety rules (including minimal-liveness-only credential checks, non-destructive bounds, and `hx` CLI commands) always override conflicting workflows, slash commands, or rules below. See `methods/README.md`.
+
 # EVIDENCE HYGIENE — PoC Capture & Redaction Discipline
 
 > Use this skill BEFORE capturing any screenshot, exporting any HAR, or attaching any evidence to a bug-bounty submission. It catches the most common evidence-hygiene mistakes that cause cookies to leak, PII to be shared without consent, or screenshots to be unsuitable for triage.

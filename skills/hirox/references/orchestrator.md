@@ -130,8 +130,9 @@ relationship in both phase logs.
   negative.
 - **Coverage exhausted:** every eligible shape has a terminal verdict and every
   class has a terminal verdict.
-- **Budget/deadline:** write back what exists, mark open intents `partial` or
-  `dropped`, and record the stop reason.
+- **Budget/deadline:** write back what exists, mark open intents `blocked` or
+  `dropped` with `--reason` (and record unfinished coverage as `partial` in the
+  coverage ledger), then record the stop reason.
 - **Hard block:** scope ambiguity, missing authorization, or a safety boundary.
   Stop and ask; do not guess.
 

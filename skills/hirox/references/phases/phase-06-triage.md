@@ -255,6 +255,19 @@ and files inside a dig tree are off-limits. If the queue is empty, print
 
 ## 12. Finish
 
+Write `hunt/phase-06-triage.md` with the queue, one line per processed report
+(bucket, reason, dig path), and the bucket counts:
+
+```markdown
+# Triage — <target>
+- DIG: <n>   CANDIDATE: <n>   NA: <n>   MERGED: <n>
+- Strays recovered: <n>
+| Report | Decision | Severity | Reason | Dig path |
+|---|---|---|---|---|
+```
+
+Then finish:
+
 ```bash
 hx phase finish p06
 ```

@@ -6,6 +6,8 @@ hiroX, and a hiroX write-back footer appended. Technical content is
 preserved. See THIRD_PARTY_NOTICES.md.
 -->
 
+> **hiroX precedence:** Adapted reference material only. The active `hirox` phase prompt, `hx-report`, `hx-arsenal`, and hiroX safety rules (including minimal-liveness-only credential checks, non-destructive bounds, and `hx` CLI commands) always override conflicting workflows, slash commands, or rules below. See `methods/README.md`.
+
 # BUGCROWD REPORTING — Program-Specific Tactics
 
 > Companion to the generic `report-writing` skill. Use when working specifically on Bugcrowd submissions where VRT mapping, OOS-clause rebuttals, or per-program target selection matter.

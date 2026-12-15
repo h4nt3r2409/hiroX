@@ -18,20 +18,23 @@ agents, and a switch between Claude Code, Codex, and Hermes Agent.
 memory. A finding that exists only in the conversation dies at the next context
 compaction.
 
-## Load order
+## Load order (progressive by phase)
 
-1. This skill.
-2. `references/workspace.md` — directory layout, `engagement.json`, phase state.
-3. `references/blackboard.md` — the seven ledgers and when to write each.
-4. `references/cli.md` — exact `hx` commands and exit codes.
-5. `references/scope.md` — authorization: the full scope contract.
-6. `references/evidence.md` — what counts as proof and how to store it.
-7. `references/worker-brief.md` — the template for every subagent.
-8. `references/classes.md` — the 42-class matrix and surface eligibility.
-9. `references/orchestrator.md`, `references/planner.md`, `references/lanes.md`,
-   `references/gates.md` — the plan-execute-record loop.
-10. The phase prompt for the step you are running:
-    `references/phases/phase-NN-<slug>.md`.
+**Always load:**
+
+- this `SKILL.md`;
+- `references/cli.md` — exact `hx` commands and exit codes;
+- the phase prompt for the step you are running:
+  `references/phases/phase-NN-<slug>.md`.
+
+**Load on demand — only the files your current phase needs:**
+
+| Situation | Load |
+|---|---|
+| First run, `init`, resume, or scope change | `references/workspace.md`, `references/scope.md` |
+| Planning / multi-worker cycles (`p02`, `p05`, `p07`) | `references/orchestrator.md`, `references/planner.md`, `references/lanes.md`, `references/worker-brief.md` |
+| Sweep, coverage matrix, closeout (`p02`, `p03`) | `references/classes.md`, `references/blackboard.md` |
+| Findings, evidence, verification, gating (`p06`–`p10`) | `references/evidence.md`, `references/gates.md` |
 
 The phase prompt tells you *what* to do; this skill tells you *where and how* to
 record it. Use `hx-hunt` for class playbooks, `hx-payloads` for payload families,

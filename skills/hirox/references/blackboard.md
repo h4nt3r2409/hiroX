@@ -1,7 +1,8 @@
 # The blackboard
 
-Seven ledgers, each with one job. All are plain JSON or JSONL. Use `hx` commands;
-do not hand-edit except to repair a malformed line. The CLI writes atomically.
+Seven working ledgers plus the append-only audit log (`events.jsonl`), each
+with one job. All are plain JSON or JSONL. Use `hx` commands; do not hand-edit
+except to repair a malformed line. The CLI writes atomically.
 
 ## 1. Goals — `blackboard/goals.json`
 
@@ -50,7 +51,7 @@ password.
 
 ## 4. Operations — `blackboard/operations.jsonl`
 
-The endpoint catalog. Deduplicated by `(method, shape, auth)`.
+The endpoint catalog. Deduplicated by `(method, host, shape, auth)`.
 
 ```json
 {"id": "O-001", "method": "GET", "url": "https://api.acme.com/v1/users/123",
@@ -79,7 +80,9 @@ claim and finish without further planning.
  "owner": "", "result": "", "evidence": [], "created_at": "...", "updated_at": "..."}
 ```
 
-States: `proposed` -> `claimed` -> `running` -> `done` | `blocked` | `dropped`.
+States: `proposed` -> `claimed` -> `done` | `blocked` | `dropped` (the CLI
+also accepts `running` as a claimed-and-active spelling; `hx intent` sets
+`claimed` on claim).
 Deduplicate on `dedupe_key` before adding. A worker claims exactly one intent,
 finishes it, writes facts back, and stops. It does not invent new directions;
 that is the orchestrator's job.
@@ -122,7 +125,8 @@ Record each one separately.
 ```
 
 Status: `candidate` -> `dig` (or `candidate` for a prerequisite-first finding)
--> `validated` -> `verified` -> `passed`; terminal `rejected`, `duplicate`.
+-> `validated` -> `verified` -> `passed`; `needs_evidence` when a verified/phased
+finding has a recorded proof gap; terminal `rejected`, `duplicate`.
 The report is the human artifact; the finding record is the machine index.
 
 ## 8. Events — `blackboard/events.jsonl`

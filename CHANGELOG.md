@@ -5,8 +5,85 @@ use Semantic Versioning.
 
 ## [Unreleased]
 
-Remediation of the review backlog in `REVIEW_FEEDBACK.md` (P0-P2). P3 is not
-applied; it needs explicit sign-off because it changes the public skill count.
+Round 4 review remediation (R4-1 to R4-7) is below, newest first. Earlier
+sections cover rounds 1-3 (P0-P3) and the follow-up nits.
+
+### Fixed (Round 4 review)
+
+#### R4-1 - workflow break: `hx next` and `gate_p07`
+
+- `hx next` now routes untriaged reports/findings to **phase p06 triage**
+  (shared `_untriaged_reports` helper, also used by `hx report list --untriaged`)
+  instead of jumping to p07; only triaged `candidate`/`dig` findings go to p07.
+- `hx next` recommends **p03 closeout** when coverage is complete and
+  `hunt/CLOSEOUT.md` is absent.
+- `gate_p07` reports `has no dig folder (untriaged candidate; run phase p06
+  triage first)` for a finding with an empty `dig` (previously `ws / ""` matched
+  a decoy `v2/` at the workspace root).
+
+#### R4-2 - workflow break: running `hx` from inside `dig/.../vN/`
+
+- `ws_from` walks up from the current directory to the nearest ancestor
+  containing `engagement.json`, so `hx` works from `dig/<SEV>/vN/`, `raw/`,
+  `hunt/`, `reports/`. Resolution: `--workspace` -> cwd or nearest ancestor ->
+  `$HX_WORKSPACE` -> cwd.
+- `hx init` targets `--workspace` or the current directory directly and never
+  walks up, so it cannot overwrite an enclosing workspace.
+- p08 and p08a prompts state the working-directory assumption explicitly; the
+  p08 severity rename runs from the workspace root (`cd ../../..`).
+- `cli.md` and `workspace.md` document the new resolution order.
+
+#### R4-3 - vendored methods contradict hiroX safety rules
+
+- Every `hx-hunt/references/methods/*.md` file now opens with a visible
+  `> **hiroX precedence:**` blockquote: the `hirox` phase prompt, `hx-report`,
+  `hx-arsenal`, and hiroX safety rules (minimal-liveness-only credential checks,
+  non-destructive bounds, `hx` commands) override conflicting material.
+- `vendor_refs.py` emits the banner for `METHOD_SKILLS` so re-vendoring keeps
+  it, and all vendored files are written with LF endings.
+- `hx-hunt/SKILL.md` marks `methods/` as optional supplementary reading and
+  flags `bb-local-toolkit.md` / `osint-methodology.md` as large references.
+
+#### R4-4 - workflow seams
+
+- Removed phantom input references (`raw/threat-model.json`,
+  `raw/operation-candidates.jsonl`, `raw/api-candidates.jsonl`); p05 and p09 now
+  point to `blackboard/operations.jsonl`, `raw/api-specs/`, `raw/leads.jsonl`,
+  `hunt/RECON-NOTES.md`, with the threat model marked optional.
+- p06 now writes `hunt/phase-06-triage.md` (bucket counts and decisions) so the
+  handoff matches `phases/README.md`.
+- p00 no longer renders `hunt/phase-02-coverage.md`; `gate_p02` rejects a matrix
+  older than `blackboard/coverage.jsonl`.
+- New `needs_evidence` finding status (CLI, docs, `hx next`). `gate_p09` fails
+  while any finding is `needs_evidence` or its `P09-TRIAGE-GATE.md` decision is
+  `NEEDS-EVIDENCE`.
+
+#### R4-5 - progressive load order
+
+- `hirox/SKILL.md` splits Load order into **always load** (`SKILL.md`,
+  `cli.md`, the active phase prompt) and **on demand by phase** tables, cutting
+  the default startup read from ~82 KB to the files the phase actually needs.
+
+#### R4-6 - orphaned references
+
+- `hx-report/SKILL.md` links `references/templates.md`; `hx-hunt/SKILL.md` links
+  `references/routing.md`.
+- `hirox/references/evidence.md` and `hx-report/references/evidence.md` carry
+  ownership notes pointing at each other.
+
+#### R4-7 - doc / CLI policy polish
+
+- Intent states match the CLI (`proposed -> claimed -> done|blocked|dropped`);
+  `partial` is recorded in coverage, not as an intent state.
+- "Seven working ledgers plus the audit log" wording; op dedupe key is
+  `(method, host, shape, auth)`; `--surface` override documented; worker-brief
+  command wrap fixed; p08a listed as a soft gate; README Quickstart uses
+  `hx workspaces` and `hx init --workspace ~/hunts/acme`.
+
+### Earlier rounds
+
+Remediation of the round 1 backlog in `REVIEW_FEEDBACK.md` (P0-P2), plus
+follow-up nits. P3 (skill consolidation) was applied separately.
 
 ### Fixed
 

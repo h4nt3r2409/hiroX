@@ -45,11 +45,9 @@ Read completely before testing:
 - the program brief: scope, exclusions, accepted impact classes, severity floor,
   safe-harbor and testing rules;
 - the platform report format and classification catalog;
-- `raw/scope-hosts.txt`, `raw/functional-sibling-hosts.tsv`,
-  `raw/threat-model.json` if present;
-- the matching rows in `blackboard/operations.jsonl`,
-  `raw/operation-candidates.jsonl`, and `raw/api-candidates.jsonl` for the
-  claimed route;
+- `raw/scope-hosts.txt`, `raw/functional-sibling-hosts.tsv`;
+- the matching rows in `blackboard/operations.jsonl` for the claimed route
+  (and `raw/api-specs/` if an API contract was imported);
 - `sensitive/` only when the finding requires accounts or a warmed profile.
 
 Do not infer proof from filenames or claims. Open the cited artifacts and confirm
@@ -269,7 +267,12 @@ hx finding status F-001 --status passed
 
 The bug is plausible or proven but the package has a specific missing proof,
 capture, prerequisite, or account. Name the exact gap and the bounded test that
-would close it. Keep the finding active.
+would close it. Keep the finding active and record the status so `hx next` and
+the gate see it:
+
+```bash
+hx finding status F-001 --status needs_evidence
+```
 
 ### REJECTED
 
@@ -332,9 +335,13 @@ PASS | NEEDS-EVIDENCE | REJECTED
 ```bash
 hx report lint <vN>/report.md
 hx finding update F-001 --severity <final severity>   # if corrected
+hx finding status F-001 --status needs_evidence        # NEEDS-EVIDENCE only
 hx finding gate F-001
 hx phase finish p09
 ```
+
+`hx phase finish p09` fails if any finding is `needs_evidence`, or if a
+`P09-TRIAGE-GATE.md` records `## Decision` as `NEEDS-EVIDENCE`.
 
 `hx finding gate` is mechanical; it prints the 7 questions. It rejects an
 untouched template and requires at least one evidence artifact path that exists.

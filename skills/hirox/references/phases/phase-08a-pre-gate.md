@@ -11,6 +11,10 @@ escalation branch, or P09's draft. The value comes from a fresh look.
 
 ## Setup
 
+You run inside the finding's `vN/` folder (`dig/<SEVERITY>-<slug>/vN/`). `hx`
+finds the enclosing workspace from there; `report.md` is relative to the
+current folder.
+
 ```bash
 hx phase start p08a
 sha256sum report.md

@@ -545,6 +545,150 @@ CWE-639
                              "--verdict", "tested", "--evidence", "raw/x")
             self.assertEqual(code, 0)
 
+    # ---------------- R4-1: next routing + untriaged gate_p07 ----------------
+
+    def test_next_routes_untriaged_finding_to_p06_not_p07(self):
+        run("--workspace", self.ws, "report", "new", "--title", "IDOR in docs",
+            "--severity", "HIGH", "--class", "access-control",
+            "--asset", "https://api.acme.com/v1/docs/{id}")
+        code, out, err = run("--workspace", self.ws, "next")
+        self.assertEqual(code, 0, err)
+        self.assertIn("p06", out.lower())
+        self.assertIn("triage", out.lower())
+        self.assertNotIn("phase 07", out.lower())
+
+    def test_next_routes_triaged_candidate_to_p07(self):
+        run("--workspace", self.ws, "report", "new", "--title", "IDOR candidate",
+            "--severity", "MEDIUM", "--class", "access-control",
+            "--asset", "https://api.acme.com/v1/docs/{id}")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "CANDIDATE", "--severity", "MEDIUM", "--reason", "primitive proven",
+            "--prerequisite", "victim id")
+        code, out, err = run("--workspace", self.ws, "next")
+        self.assertEqual(code, 0, err)
+        self.assertIn("phase 07", out.lower())
+
+    def test_gate_p07_untriaged_candidate_without_dig(self):
+        (self.ws / "blackboard" / "findings.jsonl").write_text(
+            '{"id": "F-001", "status": "candidate", "dig": "", "title": "x"}\n',
+            encoding="utf-8")
+        # A decoy v2 at workspace root must not satisfy the gate.
+        (self.ws / "v2").mkdir()
+        (self.ws / "v2" / "report.md").write_text("# decoy\n", encoding="utf-8")
+        fails = hx.gate_p07(self.ws)
+        self.assertTrue(any("no dig folder" in f and "p06" in f for f in fails), fails)
+
+    def test_next_recommends_p03_when_coverage_closed_and_no_closeout(self):
+        (self.ws / "raw" / "scope-hosts.txt").write_text("acme.com\n")
+        (self.ws / "hunt" / "phase-00-recon.md").write_text("# Recon\n")
+        run("--workspace", self.ws, "op", "add", "--method", "GET",
+            "--url", "https://api.acme.com/v1/x/1", "--auth", "user_a")
+        run("--workspace", self.ws, "access", "set", "--mode", "UNAUTH")
+        for cls in hx.CLASSES:
+            run("--workspace", self.ws, "coverage", "set", "--class", cls,
+                "--shape", "global", "--verdict", "not_applicable",
+                "--note", "synthetic")
+        run("--workspace", self.ws, "coverage", "set", "--class", "access-control",
+            "--shape", "/v1/x/{id}", "--host", "api.acme.com",
+            "--identity", "user_a", "--verdict", "tested",
+            "--evidence", "raw/x")
+        code, out, err = run("--workspace", self.ws, "next")
+        self.assertEqual(code, 0, err)
+        self.assertIn("p03", out.lower())
+        self.assertIn("closeout", out.lower())
+
+    # ---------------- R4-2: ancestor workspace discovery ----------------
+
+    def test_ws_from_walks_up_from_subdirectory(self):
+        from unittest import mock
+        ws_a = self.ws
+        other = Path(self.tmp.name) / "other-ws"
+        run("--workspace", other, "init", "--name", "other", "--target", "o.example")
+        deep = ws_a / "dig" / "HIGH-foo" / "v2"
+        deep.mkdir(parents=True)
+        prev = os.getcwd()
+        try:
+            os.chdir(deep)
+            with mock.patch.dict(os.environ, {"HX_WORKSPACE": str(other)}):
+                code, out, err = run("status")
+                self.assertEqual(code, 0, err)
+                self.assertIn("acme (acme.com)", out)
+                self.assertNotIn("other (o.example)", out)
+        finally:
+            os.chdir(prev)
+
+    def test_init_in_subdirectory_does_not_mutate_parent_workspace(self):
+        ws = self.ws
+        before = (ws / "engagement.json").read_text(encoding="utf-8")
+        sub = ws / "dig" / "HIGH-foo" / "v2"
+        sub.mkdir(parents=True)
+        prev = os.getcwd()
+        try:
+            os.chdir(sub)
+            code, out, err = run("init", "--name", "child", "--target", "child.example")
+            # The nested subfolder already has a parent workspace; init targets
+            # cwd directly and must not overwrite the parent engagement.
+            self.assertEqual(code, 0, err)
+            self.assertTrue((sub / "engagement.json").is_file())
+            self.assertEqual((ws / "engagement.json").read_text(encoding="utf-8"), before)
+        finally:
+            os.chdir(prev)
+
+    # ---------------- R4-4: p02 matrix freshness + p09 needs_evidence ----------
+
+    def test_gate_p02_rejects_stale_matrix(self):
+        import time as _time
+        (self.ws / "raw" / "scope-hosts.txt").write_text("acme.com\n")
+        run("--workspace", self.ws, "op", "add", "--method", "GET",
+            "--url", "https://api.acme.com/v1/x/1", "--auth", "user_a")
+        for cls in hx.CLASSES:
+            run("--workspace", self.ws, "coverage", "set", "--class", cls,
+                "--shape", "global", "--verdict", "not_applicable", "--note", "synthetic")
+        run("--workspace", self.ws, "coverage", "set", "--class", "access-control",
+            "--shape", "/v1/x/{id}", "--host", "api.acme.com", "--identity", "user_a",
+            "--verdict", "tested", "--evidence", "raw/x")
+        run("--workspace", self.ws, "coverage", "matrix")
+        self.assertEqual(hx.gate_p02(self.ws), [])
+        # Touch the coverage ledger so the matrix is older.
+        _time.sleep(0.01)
+        (self.ws / "blackboard" / "coverage.jsonl").write_text(
+            (self.ws / "blackboard" / "coverage.jsonl").read_text(encoding="utf-8"),
+            encoding="utf-8")
+        fails = hx.gate_p02(self.ws)
+        self.assertTrue(any("older than" in f for f in fails), fails)
+
+    def test_p09_needs_evidence_status_and_gate(self):
+        run("--workspace", self.ws, "report", "new", "--title", "x", "--severity",
+            "HIGH", "--class", "xss", "--asset", "https://acme.com/")
+        run("--workspace", self.ws, "finding", "triage", "F-001", "--decision",
+            "DIG", "--severity", "HIGH", "--reason", "ok")
+        code, _, err = run("--workspace", self.ws, "finding", "status", "F-001",
+                           "--status", "needs_evidence")
+        self.assertEqual(code, 0, err)
+        rows = [json.loads(l) for l in
+                (self.ws / "blackboard" / "findings.jsonl").read_text().splitlines()
+                if l.strip()]
+        self.assertEqual(rows[0]["status"], "needs_evidence")
+        fails = hx.gate_p09(self.ws)
+        self.assertTrue(any("needs_evidence" in f for f in fails), fails)
+        # next routes needs_evidence back to the evidence-gap step
+        code, out, _ = run("--workspace", self.ws, "next")
+        self.assertEqual(code, 0)
+        self.assertIn("evidence gap", out.lower())
+
+    def test_p09_gate_fails_when_decision_is_needs_evidence(self):
+        row = {"id": "F-001", "status": "verified", "dig": "dig/HIGH-x",
+               "report": "reports/REPORT-01.md", "severity": "HIGH"}
+        (self.ws / "blackboard" / "findings.jsonl").write_text(
+            json.dumps(row) + "\n", encoding="utf-8")
+        dig = self.ws / "dig" / "HIGH-x" / "v2"
+        dig.mkdir(parents=True)
+        (dig / "report.md").write_text("# x\n", encoding="utf-8")
+        (dig / "P09-TRIAGE-GATE.md").write_text(
+            "# P09\n\n## Decision\nNEEDS-EVIDENCE\n", encoding="utf-8")
+        fails = hx.gate_p09(self.ws)
+        self.assertTrue(any("NEEDS-EVIDENCE" in f for f in fails), fails)
+
     # ---------------- R2-1: encoded/traversal/double-encoded paths ----------------
 
     def test_deny_rule_survives_encoded_and_traversal_paths(self):
@@ -802,6 +946,17 @@ CWE-639
         self.assertEqual(
             hx.shape_of("https://acme.com/search?sort=asc&q=x"),
             "/search?q={x}&sort={x}")
+
+    def test_init_expands_tilde_workspace(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            with mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home,
+                                              "HX_HOME": str(Path(home) / ".hirox")}):
+                with mock.patch.object(hx.Path, "home", return_value=Path(home)):
+                    code, _, err = run("init", "--workspace", "~/hunts/tilde",
+                                       "--name", "tilde", "--target", "t.example")
+            self.assertEqual(code, 0, err)
+            self.assertTrue((Path(home) / "hunts" / "tilde" / "engagement.json").is_file())
 
     def test_init_creates_workspace_dir_and_honors_env(self):
         from unittest import mock

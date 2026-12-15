@@ -130,6 +130,14 @@ Paths are relative to `references/`.
 
 ## Method references
 
+These files are **optional supplementary reading**, subordinate to `hirox`
+(phase prompts and safety rules), `hx-report`, and `hx-arsenal`. Each file opens
+with the same precedence notice; if a method file conflicts with a hiroX rule
+(for example a credential check that would read protected data, or a slash
+command that does not exist here), the hiroX rule wins. `bb-local-toolkit.md` and
+`osint-methodology.md` are large external references and are not required for
+standard phases.
+
 | Need | Reference |
 |---|---|
 | Hunting mindset | `methods/redteam-mindset.md` |
@@ -146,6 +154,9 @@ Paths are relative to `references/`.
 | Regression hunts | `methods/regression-hunting.md` |
 | Dispatch/taxonomy | `methods/hunt-dispatch.md` |
 | External tool-path reference (upstream skill, mapping note first) | `methods/bb-local-toolkit.md` |
+
+A compact slug list for every hunting, platform, and method file is in
+`references/routing.md` when you only need the exact filename.
 
 ## Load budget
 

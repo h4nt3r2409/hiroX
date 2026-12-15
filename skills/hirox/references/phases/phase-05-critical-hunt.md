@@ -35,12 +35,12 @@ cat hunt/CLOSEOUT.md
 
 Read:
 
-- `raw/threat-model.json` if present: attacker state, trust boundaries,
-  identities, object ownership.
-- `blackboard/operations.jsonl`, `raw/operation-candidates.jsonl`, and
-  `raw/api-contract-candidates.jsonl`.
-- `raw/leads.jsonl` from the browser walk.
+- `blackboard/operations.jsonl` (every recorded operation, with auth/surface).
+- `raw/api-specs/` contract imports and `raw/leads.jsonl` from the browser walk.
+- `hunt/RECON-NOTES.md` for untested shapes and chains not attempted.
 - `hunt/phase-01-access.md` for identities and tenants.
+- Optional, only if you created them yourself outside the phases:
+  `raw/threat-model.json` (attacker state, trust boundaries, object ownership).
 
 Load the `hirox` contract (`../orchestrator.md`, `../lanes.md`,
 `../worker-brief.md`) and the techniques for the goal class. At most

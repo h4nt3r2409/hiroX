@@ -118,18 +118,23 @@ scripts\hx.cmd --help      # Windows
 ## Quickstart
 
 ```bash
-mkdir acme && cd acme
-hx init --name acme --target acme.com --platform hackerone --handle researcher
-hx scope add --allow '*.acme.com' --note 'program brief'
-hx scope add --deny 'admin.acme.com' --note 'exclusion'
-hx scope remove --allow 'acme.com'      # drop the starter rule; syncs SCOPE.md
-hx scope check https://app.acme.com
+hx workspaces                            # see existing engagements on this machine
+hx init --workspace ~/hunts/acme --name acme --target acme.com \
+  --platform hackerone --handle researcher
+hx --workspace ~/hunts/acme scope add --allow '*.acme.com' --note 'program brief'
+hx --workspace ~/hunts/acme scope add --deny 'admin.acme.com' --note 'exclusion'
+hx --workspace ~/hunts/acme scope check https://app.acme.com
 
 # Then load the hirox skill and follow the phase router:
 # p00 recon -> p01 access -> p02 sweep -> p03 closeout -> ...
-hx status
-hx brief
+hx --workspace ~/hunts/acme status
+hx --workspace ~/hunts/acme brief
 ```
+
+Every engagement lives in its own dedicated directory (never `$HOME` or an
+existing code repo). If you `cd` into the workspace, plain `hx status` finds it
+from there or any subdirectory; pass `--workspace` explicitly when switching
+between programs in one session.
 
 A minimal cycle:
 

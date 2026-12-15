@@ -47,10 +47,9 @@ reports unless the intent explicitly says so.
    not loop the same request.
 6. Write back:
    - New host/endpoint/identity/service: `hx asset add`, `hx op add`.
-   - Verdict: `hx coverage set --class <class> --shape '<shape>' --host
-     <host> --identity <identity> --verdict
-tested|blocked|not_applicable|partial --evidence '<path>' --note '<what you
-proved or why it died>'`.
+   - Verdict: `hx coverage set --class <class> --shape '<shape>' --host <host> \
+     --identity <identity> --verdict tested|blocked|not_applicable|partial \
+     --evidence '<path>' --note '<what you proved or why it died>'`.
    - Confirmed Medium+: `hx finding add ...` and `hx report new --finding <F-ID>`
      only if the intent says you own report writing; otherwise return the
      finding details to the orchestrator.
@@ -82,7 +81,7 @@ proved or why it died>'`.
 - The bounded variant set is exhausted and the result is negative.
 - A scope or authorization boundary is reached: record `blocked`, do not cross.
 - The time/budget limit is reached: write back what you have, mark the intent
-  `partial` or `blocked`, and return.
+  `blocked` with `--reason`, record unfinished coverage as `partial`, and return.
 ```
 
 ## Rules for the orchestrator

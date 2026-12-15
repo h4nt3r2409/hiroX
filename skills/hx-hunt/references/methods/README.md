@@ -2,6 +2,9 @@
 
 These files are adapted from Claude-BugHunter's method skills. They are useful
 calibration material, but they were written for a different command surface.
+Every method file carries the hiroX precedence notice at the top: the active
+`hirox` phase prompt, `hx-report`, `hx-arsenal`, and hiroX safety rules always
+override conflicting workflows, slash commands, or rules in these files.
 
 If a file mentions a slash command such as `/hunt`, `/recon`, `/validate`,
 `/report`, `/chain`, `/surface`, `/diff`, `/remember`, `/intel`, `/autopilot`,

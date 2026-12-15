@@ -62,9 +62,10 @@ Override inference with `hx op add --surface <list>` when the URL is misleading
 
 ## Surface inference
 
-`hx op add` infers the surface from the URL; `hx coverage matrix` uses it. You can
-override it by recording the operation with a `--source` note and a manual
-coverage row, but do not silently change the matrix.
+`hx op add` infers the surface from the URL; `hx coverage matrix` uses it. To
+override inference, pass `hx op add ... --surface <list>` (comma-separated, for
+example `--surface host` or `--surface api,payment`). Do not silently change the
+matrix in prose.
 
 | Surface | Trigger |
 |---|---|

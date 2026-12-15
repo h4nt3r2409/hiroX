@@ -173,7 +173,21 @@ hx coverage set --class <class> --shape '<shape>' --host <host> --identity <iden
 """
 
 
+METHOD_BANNER = (
+    "> **hiroX precedence:** Adapted reference material only. The active `hirox` "
+    "phase prompt, `hx-report`, `hx-arsenal`, and hiroX safety rules (including "
+    "minimal-liveness-only credential checks, non-destructive bounds, and `hx` "
+    "CLI commands) always override conflicting workflows, slash commands, or "
+    "rules below. See `methods/README.md`.\n\n"
+)
+
+
+def _lf(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def strip_frontmatter(text: str) -> str:
+    text = _lf(text)
     if text.startswith("---"):
         parts = text.split("\n---", 1)
         if len(parts) == 2:
@@ -192,7 +206,11 @@ def vendor_claude_bughunter(src: Path, out: Path, names: list[str], kind: str) -
         dest = out / kind / f"{name}.md"
         dest.parent.mkdir(parents=True, exist_ok=True)
         header = CB_HEADER.format(skill=name)
-        dest.write_text(header + body.rstrip() + CB_FOOTER, encoding="utf-8")
+        if kind == "methods":
+            # Visible precedence notice at the top of the body, never hidden in
+            # the HTML comment, so an agent loading any method file sees it.
+            header += METHOD_BANNER
+        dest.write_text(header + body.rstrip() + CB_FOOTER, encoding="utf-8", newline="\n")
         written.append(str(dest))
     return written
 
@@ -246,10 +264,10 @@ def apply_post_cleanups(out: Path) -> None:
         path = out / rel
         if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8")
+        text = _lf(path.read_text(encoding="utf-8"))
         for old, new in pairs:
             text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def fetch_url(url: str, timeout: int = 30) -> bytes:
@@ -278,7 +296,8 @@ def vendor_patt(out: Path, ref: str = "master") -> list[str]:
         )
         dest = out / "patt" / f"{slug}.md"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(header + data.decode("utf-8", errors="replace"), encoding="utf-8")
+        dest.write_text(header + _lf(data.decode("utf-8", errors="replace")),
+                        encoding="utf-8", newline="\n")
         written.append(str(dest))
     # License text, fetched once.
     try:

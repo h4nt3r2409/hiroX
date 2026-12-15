@@ -10,18 +10,18 @@ finish but does not pretend the gate passed.
 |---|---|---|
 | p00 | scope allow rules; `raw/scope-hosts.txt` non-empty; operations recorded; `hunt/phase-00-recon.md` exists | Finish the host map or record the block |
 | p01 | `hunt/phase-01-access.md` has `## ACCESS MODE` with RICH/PARTIAL/UNAUTH; authenticated mode has `sensitive/accounts.md` | Record UNAUTH honestly or get an account |
-| p02 | every class has a terminal verdict; every operation has a coverage row; coverage matrix rendered; every report lints | Close the gaps; do not fake a verdict |
+| p02 | every class has a terminal verdict; every operation has a coverage row; coverage matrix rendered and not older than the coverage ledger; every report lints | Close the gaps; re-run `hx coverage matrix`; do not fake a verdict |
 | p03 | `hunt/CLOSEOUT.md` exists; no class gaps; reports lint | Write the closeout; fix reports; document excluded/blocked gaps |
 | p04 | soft: browser coverage and leads recorded; confirmed Medium+ has reports | Write the phase log and leads |
 | p05 | soft: approaches/leads recorded; confirmed Medium+ has reports | Same |
 | p06 | every report has a triage block; every DIG/CANDIDATE has a dig folder | Triage the stragglers; never delete a report |
-| p07 | every DIG has `v2/report.md` | Finish validation or record BLOCKED |
+| p07 | every DIG has `v2/report.md`; every CANDIDATE has v2, BLOCKED, or DISPROVED; untriaged candidates (no dig folder) fail | Run p06 triage first; finish validation or record BLOCKED |
 | p08 | no finding left `validated` | Run independent verification |
 | p08a | soft: `PRE-GATE-RESULT.json` exists | Run the pass or record skipped |
-| p09 | verified findings have `P09-TRIAGE-GATE.md`; reports lint | Fix the report or mark NEEDS-EVIDENCE |
+| p09 | verified findings have `P09-TRIAGE-GATE.md` and a PASS decision; reports lint; no finding is `needs_evidence` | Close the evidence gap (`hx finding status <id> --status needs_evidence` routes back to p07/p08) |
 | p10 | passed findings have `DUPLICATE-CHECK.md` | Run the duplicate pass |
 
-The p04 and p05 gates are soft: the CLI always passes them. Their real gate is
+The p04, p05, and p08a gates are soft: the CLI always passes them. Their real gate is
 the phase prompt's artifact checklist and the orchestrator's review. A soft gate
 still needs its artifact; "soft" means it does not block a goal cycle from
 continuing, not that the artifact is optional. `--force` is accepted on any phase

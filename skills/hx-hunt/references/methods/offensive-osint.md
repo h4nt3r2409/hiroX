@@ -6,6 +6,8 @@ hiroX, and a hiroX write-back footer appended. Technical content is
 preserved. See THIRD_PARTY_NOTICES.md.
 -->
 
+> **hiroX precedence:** Adapted reference material only. The active `hirox` phase prompt, `hx-report`, `hx-arsenal`, and hiroX safety rules (including minimal-liveness-only credential checks, non-destructive bounds, and `hx` CLI commands) always override conflicting workflows, slash commands, or rules below. See `methods/README.md`.
+
 # Offensive OSINT — External Red-Team Arsenal
 
 > **v3.0** — Refactored 2026-05-02 from a 4,168-line monolith into a lean SKILL.md (~400 lines) plus 15 modular reference files in `references/`. Detail content loads on demand — Claude reads only the reference files relevant to the current task.

@@ -12,9 +12,12 @@ For multi-program hunting on one machine:
   drops deleted ones).
 - Locks live per workspace (`blackboard/.lock`), so parallel engagements never
   block each other.
-- Resolution order is `--workspace <dir>` → CWD (if it contains
-  `engagement.json`) → `$HX_WORKSPACE` → CWD. Pass `--workspace <abs-path>`
-  explicitly when working across multiple programs from one terminal.
+- Resolution order is `--workspace <dir>` → the current directory or nearest
+  ancestor containing `engagement.json` → `$HX_WORKSPACE` → CWD. `hx` therefore
+  works from inside a workspace subdirectory (`dig/.../vN/`, `raw/`, `hunt/`).
+  `hx init` always targets `--workspace` or the current directory directly and
+  never walks up. Pass `--workspace <abs-path>` explicitly when working across
+  multiple programs from one terminal.
 - Namespace browser profiles (`hx-<engagement>-...`), OOB tags
   (`<engagement>-...`), and local proxy/CDP ports per engagement.
 
@@ -44,8 +47,6 @@ For multi-program hunting on one machine:
     js-urls.txt
     js-analysis.txt
     auth-endpoints.txt
-    operation-candidates.jsonl
-    api-contract-candidates.jsonl
     js/
     responses/
     api-specs/

@@ -21,6 +21,10 @@ independence is the point.
 
 ## 1. Announce and load
 
+You run inside the finding's `vN/` folder (`dig/<SEVERITY>-<slug>/vN/`). `hx`
+finds the enclosing workspace from there; `report.md` and the evidence are
+relative to the current folder.
+
 ```bash
 hx phase start p08
 pwd
@@ -121,7 +125,11 @@ gap.
 - Severity folder: if the proven severity changed, rename it and repoint the
   finding in the same step:
 
+  Run from the workspace root (the folder with `engagement.json`; from
+  `dig/<SEVERITY>-<slug>/vN/` that is `cd ../../..`):
+
   ```bash
+  cd ../../..
   OLD=dig/<OLD-SEVERITY>-<slug>
   NEW=dig/<NEW-SEVERITY>-<slug>
   mv "$OLD" "$NEW"
@@ -149,9 +157,14 @@ attribution into the platform-facing report; keep it in the private log.
 ## 8. Handoff
 
 ```bash
-hx finding status F-001 --status verified
+hx finding status F-001 --status verified       # or needs_evidence when a proof gap remains
 hx report lint <vN>/report.md
 ```
+
+When the scope/floor table above fails for a missing proof, capture, or control
+(not a rejection), record `hx finding status F-001 --status needs_evidence`
+instead of `verified`. `hx next` routes `needs_evidence` back to the evidence
+gap; a `rejected` finding is archived under `NA-DISPROVED/`.
 
 Write in the escalation log:
 

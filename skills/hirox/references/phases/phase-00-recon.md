@@ -258,9 +258,12 @@ Phase 1 access. Prioritize: <hosts/paths>.
 ## 9. Finish
 
 ```bash
-hx coverage matrix --out hunt/phase-02-coverage.md
 hx phase finish p00
 ```
+
+Do not render `hunt/phase-02-coverage.md` in Phase 0. It is produced and
+re-rendered in Phase 2 (`hx coverage matrix --out hunt/phase-02-coverage.md`),
+and the Phase 2 gate rejects a matrix older than the coverage ledger.
 
 If the gate fails, fix the listed artifacts. Do not force it unless the missing
 item is a documented block; a forced finish must say what was skipped.
