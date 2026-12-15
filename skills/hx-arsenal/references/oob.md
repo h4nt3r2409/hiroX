@@ -9,8 +9,8 @@ unique path and a response is strong.
 Use an approved interaction service or a listener you control:
 
 ```bash
-# Example with interactsh-client
-interactsh-client -v -o oob.log
+# Example with interactsh-client (store logs inside the engagement workspace)
+interactsh-client -v -o raw/oob.log
 ```
 
 Record:
@@ -21,14 +21,16 @@ Record:
 - the owner (your run);
 - the cleanup plan.
 
-Tag every payload with a unique subdomain or path segment so a callback
-identifies the exact test:
+Tag every payload with the engagement slug and a unique subdomain or path
+segment so a callback identifies the exact program and test (even when running
+multiple programs in parallel):
 
 ```
-http://<tag>-<random>.<oob-domain>/<surface>/<intent>
+http://<engagement>-<tag>-<random>.<oob-domain>/<surface>/<intent>
 ```
 
-Do not reuse a tag across tests; a collision destroys attribution.
+Do not reuse a tag across tests or share an un-namespaced OOB listener across
+parallel engagements; a collision destroys attribution.
 
 ## Payload shapes
 

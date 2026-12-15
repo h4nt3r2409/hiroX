@@ -23,6 +23,9 @@ def run(*args):
 class WorkspaceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.home_tmp = tempfile.TemporaryDirectory()
+        self._old_hx_home = os.environ.get("HX_HOME")
+        os.environ["HX_HOME"] = self.home_tmp.name
         self.ws = Path(self.tmp.name)
         code, out, err = run("--workspace", self.ws, "init",
                              "--name", "acme", "--target", "acme.com")
@@ -30,7 +33,12 @@ class WorkspaceTest(unittest.TestCase):
         run("--workspace", self.ws, "scope", "add", "--allow", "*.acme.com")
 
     def tearDown(self):
+        if self._old_hx_home is None:
+            os.environ.pop("HX_HOME", None)
+        else:
+            os.environ["HX_HOME"] = self._old_hx_home
         self.tmp.cleanup()
+        self.home_tmp.cleanup()
 
     def test_init_tree(self):
         for rel in ("engagement.json", "SCOPE.md", "blackboard/goals.json",
@@ -834,18 +842,71 @@ CWE-639
                 self.assertEqual(code, 4)
                 self.assertIn("home directory", err)
 
+    def test_cwd_workspace_beats_stale_hx_workspace_env(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_a = Path(tmp) / "prog-a"
+            ws_b = Path(tmp) / "prog-b"
+            run("--workspace", ws_a, "init", "--name", "prog-a", "--target", "a.example")
+            run("--workspace", ws_b, "init", "--name", "prog-b", "--target", "b.example")
+            prev = os.getcwd()
+            try:
+                os.chdir(ws_b)
+                with mock.patch.dict(os.environ, {"HX_WORKSPACE": str(ws_a)}):
+                    # CWD is a valid workspace, so it beats stale HX_WORKSPACE.
+                    code, out, err = run("status")
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("prog-b (b.example)", out)
+                    # Explicit --workspace still wins over CWD.
+                    code, out, err = run("--workspace", ws_a, "status")
+                    self.assertEqual(code, 0, err)
+                    self.assertIn("prog-a (a.example)", out)
+            finally:
+                os.chdir(prev)
+
+    def test_workspaces_registry_list_and_prune(self):
+        import shutil as _shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_a = Path(tmp) / "alpha"
+            ws_b = Path(tmp) / "beta"
+            run("--workspace", ws_a, "init", "--name", "alpha",
+                "--target", "alpha.example", "--platform", "hackerone")
+            run("--workspace", ws_b, "init", "--name", "beta",
+                "--target", "beta.example", "--platform", "bugcrowd")
+            run("--workspace", ws_b, "phase", "start", "p02")
+            code, out, err = run("workspaces", "--json")
+            self.assertEqual(code, 0, err)
+            data = json.loads(out)
+            by_name = {w["name"]: w for w in data["workspaces"]}
+            self.assertIn("alpha", by_name)
+            self.assertIn("beta", by_name)
+            self.assertEqual(by_name["beta"]["phase"], "p02")
+            self.assertTrue(by_name["beta"]["exists"])
+            # Delete alpha on disk; prune removes it and keeps beta.
+            _shutil.rmtree(ws_a)
+            code, out, err = run("workspaces", "--prune", "--json")
+            self.assertEqual(code, 0, err)
+            data = json.loads(out)
+            self.assertGreaterEqual(data["pruned"], 1)
+            names = {w["name"] for w in data["workspaces"]}
+            self.assertNotIn("alpha", names)
+            self.assertIn("beta", names)
+
 
 class ScopeFileTest(unittest.TestCase):
     def test_scope_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp, \
+             tempfile.TemporaryDirectory() as hx_home:
             ws = Path(tmp)
             scope = ws / "scope.txt"
             scope.write_text(
                 "# comment\nallow: *.acme.com\ndeny: admin.acme.com\n",
                 encoding="utf-8")
-            code, _, err = run("--workspace", ws, "init", "--name", "acme",
-                               "--target", "acme.com",
-                               "--scope-file", str(scope))
+            with mock.patch.dict(os.environ, {"HX_HOME": hx_home}):
+                code, _, err = run("--workspace", ws, "init", "--name", "acme",
+                                   "--target", "acme.com",
+                                   "--scope-file", str(scope))
             self.assertEqual(code, 0, err)
             eng = json.loads((ws / "engagement.json").read_text())
             self.assertEqual(len(eng["scope"]["allow"]), 1)

@@ -186,11 +186,18 @@ def now() -> str:
 
 
 def ws_from(args) -> Path:
-    return Path(
-        getattr(args, "workspace", None)
-        or os.environ.get("HX_WORKSPACE")
-        or os.getcwd()
-    ).resolve()
+    explicit = getattr(args, "workspace", None)
+    if explicit:
+        return Path(explicit).resolve()
+    cwd = Path.cwd().resolve()
+    # A workspace in the current directory always beats a stale $HX_WORKSPACE
+    # inherited from another program's terminal or session.
+    if (cwd / "engagement.json").is_file():
+        return cwd
+    env_ws = os.environ.get("HX_WORKSPACE")
+    if env_ws:
+        return Path(env_ws).resolve()
+    return cwd
 
 
 def ensure_ws(ws: Path) -> dict:
@@ -275,15 +282,8 @@ def append_jsonl(path: Path, row: dict) -> None:
 
 
 @contextlib.contextmanager
-def workspace_lock(ws: Path, timeout: float = 30.0):
-    """Cross-platform exclusive lock for a workspace's mutating commands.
-
-    Uses O_CREAT|O_EXCL (atomic on POSIX and Windows). A lock older than
-    `timeout` seconds is treated as stale and reclaimed, so a crashed process
-    cannot wedge the workspace forever. The deadline applies on every branch;
-    the lock is released only while it still carries this process's PID.
-    """
-    lock_path = ws / "blackboard" / ".lock"
+def _file_lock(lock_path: Path, timeout: float = 30.0):
+    """Cross-platform exclusive lockfile using O_CREAT|O_EXCL."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     delay = 0.01
@@ -332,6 +332,43 @@ def workspace_lock(ws: Path, timeout: float = 30.0):
                 lock_path.unlink()
         except (FileNotFoundError, PermissionError, OSError):
             pass
+
+
+@contextlib.contextmanager
+def workspace_lock(ws: Path, timeout: float = 30.0):
+    """Cross-platform exclusive lock for a workspace's mutating commands."""
+    with _file_lock(ws / "blackboard" / ".lock", timeout=timeout):
+        yield
+
+
+def _registry_path() -> Path:
+    base = Path(os.environ.get("HX_HOME") or (Path.home() / ".hirox")).expanduser()
+    return base / "workspaces.json"
+
+
+def register_workspace(ws: Path, eng: dict) -> None:
+    """Record a workspace in ~/.hirox/workspaces.json (best-effort)."""
+    reg_path = _registry_path()
+    try:
+        with _file_lock(reg_path.parent / ".registry.lock", timeout=10.0):
+            data = load_json(reg_path, {"schema": "hirox/workspaces/v1", "workspaces": []})
+            entries = data.setdefault("workspaces", [])
+            norm_ws = os.path.normcase(str(ws.resolve()))
+            entries = [
+                e for e in entries
+                if os.path.normcase(str(Path(e.get("workspace", "")).resolve())) != norm_ws
+            ]
+            entries.append({
+                "name": eng.get("name", ""),
+                "target": eng.get("target", ""),
+                "platform": eng.get("platform", ""),
+                "workspace": str(ws.resolve()),
+                "updated_at": now(),
+            })
+            data["workspaces"] = entries
+            save_json(reg_path, data)
+    except (OSError, BfError):
+        return
 
 
 def next_id(rows: list[dict], prefix: str) -> str:
@@ -763,6 +800,7 @@ def cmd_init(args) -> int:
     # `hx scope add/remove`, which re-sync. A custom --scope-file is copied above
     # and re-rendered here from the parsed rules.
     render_scope_md(ws, eng)
+    register_workspace(ws, eng)
     event(ws, "init", "workspace initialized", target=args.target)
     print(f"initialized hiroX workspace: {ws}")
     print(f"target: {args.target}  scope rules: {len(allow)} allow / {len(deny)} deny")
@@ -2424,6 +2462,67 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_workspaces(args) -> int:
+    reg_path = _registry_path()
+    pruned = 0
+    if args.prune and reg_path.is_file():
+        with _file_lock(reg_path.parent / ".registry.lock", timeout=10.0):
+            data = load_json(reg_path, {"schema": "hirox/workspaces/v1", "workspaces": []})
+            before = data.get("workspaces", [])
+            kept = [e for e in before
+                    if (Path(e.get("workspace", "")) / "engagement.json").is_file()]
+            pruned = len(before) - len(kept)
+            data["workspaces"] = kept
+            save_json(reg_path, data)
+    data = load_json(reg_path, {"schema": "hirox/workspaces/v1", "workspaces": []})
+    out = []
+    for entry in data.get("workspaces", []):
+        ws_path = Path(entry.get("workspace", ""))
+        eng_file = ws_path / "engagement.json"
+        if eng_file.is_file():
+            try:
+                eng = load_json(eng_file, {})
+            except BfError:
+                eng = {}
+            out.append({
+                "name": eng.get("name", entry.get("name", "")),
+                "target": eng.get("target", entry.get("target", "")),
+                "platform": eng.get("platform", entry.get("platform", "")),
+                "phase": eng.get("phase", ""),
+                "phase_status": eng.get("phase_status", ""),
+                "access_mode": eng.get("access_mode", ""),
+                "workspace": str(ws_path),
+                "exists": True,
+            })
+        else:
+            out.append({
+                "name": entry.get("name", ""),
+                "target": entry.get("target", ""),
+                "platform": entry.get("platform", ""),
+                "phase": "",
+                "phase_status": "missing",
+                "access_mode": "",
+                "workspace": str(ws_path),
+                "exists": False,
+            })
+    if args.json:
+        print(json.dumps({"registry": str(reg_path), "pruned": pruned,
+                          "workspaces": out}, indent=2))
+        return 0
+    if pruned:
+        print(f"pruned {pruned} missing workspace(s)")
+    if not out:
+        print("no registered workspaces (create one with `hx init --workspace ~/hunts/<slug> ...`)")
+        return 0
+    for row in out:
+        if row["exists"]:
+            print(f"{row['name']} ({row['target']})  {row['phase']} ({row['phase_status']})  "
+                  f"access={row['access_mode']}  {row['workspace']}")
+        else:
+            print(f"{row['name']} ({row['target']})  [missing]  {row['workspace']}")
+    return 0
+
+
 def cmd_selftest(args) -> int:
     # Lightweight smoke test that works without a temp filesystem: validate the
     # embedded class table and the scope matcher.
@@ -2732,6 +2831,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_ws(ex)
     ex.add_argument("--format", choices=["json", "md"], default="md")
     ex.set_defaults(func=cmd_export)
+
+    wsp = sub.add_parser("workspaces", help="list or prune registered engagement workspaces")
+    add_ws(wsp)
+    wsp.add_argument("--prune", action="store_true",
+                     help="remove entries whose workspace directory no longer exists")
+    wsp.set_defaults(func=cmd_workspaces)
 
     st = sub.add_parser("selftest")
     add_ws(st)

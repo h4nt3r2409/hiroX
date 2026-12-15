@@ -1,11 +1,22 @@
 # hiroX workspace
 
-One workspace is one engagement, in its own dedicated directory (never directly
-inside `$HOME` or an existing code repository). It is private: `hx init` writes
-a `.gitignore` that excludes `engagement.json`, `SCOPE.md`, `STATE.md`,
-`STATE.json`, `sensitive/`, `raw/`, `dig/`, `blackboard/`, `reports/`, `hunt/`,
-and `evidence/`. Pass `--workspace <dir>` (or set `HX_WORKSPACE`) to target a
-workspace from any working directory.
+One workspace is one engagement, in its own dedicated directory (default
+`~/hunts/<slug>`, never directly inside `$HOME` or an existing code repository).
+It is private: `hx init` writes a `.gitignore` that excludes `engagement.json`,
+`SCOPE.md`, `STATE.md`, `STATE.json`, `sensitive/`, `raw/`, `dig/`,
+`blackboard/`, `reports/`, `hunt/`, and `evidence/`.
+
+For multi-program hunting on one machine:
+- `hx init` registers the workspace in `~/.hirox/workspaces.json` (`$HX_HOME`).
+  Run `hx workspaces` from any directory to find active engagements (`--prune`
+  drops deleted ones).
+- Locks live per workspace (`blackboard/.lock`), so parallel engagements never
+  block each other.
+- Resolution order is `--workspace <dir>` → CWD (if it contains
+  `engagement.json`) → `$HX_WORKSPACE` → CWD. Pass `--workspace <abs-path>`
+  explicitly when working across multiple programs from one terminal.
+- Namespace browser profiles (`hx-<engagement>-...`), OOB tags
+  (`<engagement>-...`), and local proxy/CDP ports per engagement.
 
 ## Layout
 

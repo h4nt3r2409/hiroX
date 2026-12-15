@@ -14,17 +14,20 @@ Run the preflight:
    target. Keep every engagement in its own dedicated directory — never run
    `hx init` directly in `$HOME`, an existing code repository, or a shared
    parent folder.
-   - If an `engagement.json` already exists in the current directory (or
-     `$HX_WORKSPACE`) **for this target**, resume it with `hx status`.
-   - Otherwise, initialize a dedicated workspace folder (`hx init --workspace`
+   - Run `hx workspaces` to check whether a workspace already exists for this
+     target. If one exists (or if CWD already has an `engagement.json` **for
+     this target**), resume it with `hx --workspace '<abs-path>' status`.
+   - Otherwise, initialize a dedicated workspace folder under `~/hunts/<slug>`
+     (or `$HX_HUNTS_DIR/<slug>`, or a user-specified path; `hx init --workspace`
      creates the directory automatically):
 
      ```bash
-     hx init --workspace './<slug>' --name '<slug>' --target '<target>'
+     hx init --workspace '~/hunts/<slug>' --name '<slug>' --target '<target>'
      ```
 
-   Pass `--workspace '<abs-path>'` (or set `HX_WORKSPACE`) on subsequent `hx`
-   commands unless the shell persists `cd` into that folder.
+   When hunting multiple programs on the same machine, pass
+   `--workspace '<abs-path>'` explicitly on every `hx` command (do not rely on
+   a stale global `$HX_WORKSPACE`).
 
 3. Check the scope of the target:
 

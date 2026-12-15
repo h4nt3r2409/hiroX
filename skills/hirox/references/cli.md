@@ -3,15 +3,19 @@
 `hx` is a stdlib-only Python CLI shipped with hiroX. It never makes network
 requests and never reads the contents of `sensitive/`.
 
-Global flags: `--workspace PATH` (default: `$HX_WORKSPACE` or current directory), `--json`.
+Global flags: `--workspace PATH`, `--json`. Workspace resolution order:
+explicit `--workspace`, then current directory if it contains `engagement.json`,
+then `$HX_WORKSPACE`, then current directory.
 Exit codes: `0` ok, `2` scope denied, `3` gate failed, `4` validation/state
 error, `5` usage.
 
 ## Workspace
 
 ```bash
-hx init --workspace ./acme --name acme --target acme.com --platform hackerone --handle researcher
-hx init --workspace ./acme --name acme --target acme.com --scope-file scope.txt --force
+hx workspaces
+hx workspaces --prune
+hx init --workspace ~/hunts/acme --name acme --target acme.com --platform hackerone --handle researcher
+hx init --workspace ~/hunts/acme --name acme --target acme.com --scope-file scope.txt --force
 hx status
 hx brief
 hx next
@@ -21,10 +25,13 @@ hx export --format json
 
 `init` creates the workspace directory (if needed), the directory tree,
 `.gitignore`, `SCOPE.md`, empty ledgers, and one allow rule for the target host
-(a URL target is normalized to its host). Without `--force`, `init` refuses to
-initialize directly inside `$HOME` or an existing git repository so target data
-cannot spill into a code repo. Replace the starter allow rule with the real
-program scope before testing.
+(a URL target is normalized to its host), and registers the workspace in
+`~/.hirox/workspaces.json` (override with `$HX_HOME`). Without `--force`,
+`init` refuses to initialize directly inside `$HOME` or an existing git
+repository so target data cannot spill into a code repo. Replace the starter
+allow rule with the real program scope before testing. `hx workspaces` lists
+all registered engagements with live phase/access state; `--prune` removes
+entries whose directory no longer exists.
 
 ## Scope
 

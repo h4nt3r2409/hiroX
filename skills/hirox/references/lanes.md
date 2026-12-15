@@ -21,7 +21,10 @@ profile with a finding-scoped tag, or copy the cookies into a curl session.
 ## Browser isolation
 
 - One browser profile per lane, never shared.
-- Tag the profile with the engagement, phase, intent, and role.
+- Tag the profile with the engagement, phase, intent, and role (e.g.
+  `hx-<engagement>-p04-user-a`) so parallel engagements never share a profile.
+- When running multiple engagements in parallel on one machine, give each
+  engagement its own CDP/proxy port and OOB session/tag prefix.
 - Close and release the profile when the worker finishes.
 - Do not reuse a profile across findings if the account state could be corrupted.
 - If no browser automation is available, use curl with copied cookies, or mark

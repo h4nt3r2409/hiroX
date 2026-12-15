@@ -46,20 +46,28 @@ and OOB.
 2. **Workspace.** Every engagement lives in its own dedicated directory — never
    initialize directly inside `$HOME`, an existing git/code repository, or a
    shared parent folder.
-   - If the current directory (or user-specified folder) already has an
-     `engagement.json` **for this target**, resume it and read `hx brief` before
-     doing anything. Do not infer state from the conversation.
-   - Otherwise, create a dedicated folder for this engagement (`hx init
-     --workspace <dir>` creates the directory automatically):
+   - Run `hx workspaces` first to see whether a workspace for this target
+     already exists on the machine.
+   - If a workspace exists **for this target** (in CWD or from `hx workspaces`),
+     resume it and read `hx brief` before doing anything. Do not infer state
+     from the conversation.
+   - Otherwise, create a dedicated folder under a clean hunts root (default
+     `~/hunts/<slug>`, or `$HX_HUNTS_DIR/<slug>`, or a user-specified path;
+     `hx init --workspace <dir>` creates the directory automatically and
+     registers it):
 
      ```bash
-     hx init --workspace ./<slug> --name <slug> --target <host> \
+     hx init --workspace ~/hunts/<slug> --name <slug> --target <host> \
        --platform <platform> --handle <handle>
-     hx --workspace ./<slug> status
+     hx --workspace ~/hunts/<slug> status
      ```
 
-   Pass `--workspace <abs-path>` (or set `HX_WORKSPACE=<abs-path>`) on every
-   subsequent `hx` command unless your shell persists `cd` into that workspace.
+   - **Multi-program / parallel hunts:** Prefer one session per program. If
+     switching programs in the same session, pass `--workspace <abs-path>`
+     explicitly on every `hx` command (never rely on a stale `$HX_WORKSPACE`)
+     and re-read `hx brief` for the new workspace first. Isolate browser
+     profiles (`hx-<engagement>-...`), OOB tags (`<engagement>-...`), and
+     proxy/CDP ports per engagement.
 3. **Scope.** Replace the starter allow rule with the real brief. `hx scope
    remove --allow <starter>` deletes it; `hx scope add/remove` rewrites
    `SCOPE.md`:

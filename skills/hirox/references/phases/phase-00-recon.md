@@ -23,17 +23,19 @@ exhaustive wildcard inventory.
 
 ## 1. Initialize and stamp the phase
 
-If the workspace does not exist, create a dedicated directory for this
-engagement (never initialize directly inside `$HOME`, an existing git repo, or a
-shared hunts directory). `hx init --workspace` creates the folder automatically:
+Run `hx workspaces` first so you do not create a duplicate workspace for an
+existing engagement. If none exists, create a dedicated directory for this
+engagement under `~/hunts/<slug>` (or `$HX_HUNTS_DIR/<slug>`, or a
+user-specified path; never directly inside `$HOME`, an existing git repo, or a
+shared parent folder). `hx init --workspace` creates the folder automatically:
 
 ```bash
-hx init --workspace './<slug>' --name '<slug>' --target '<target>' \
+hx init --workspace '~/hunts/<slug>' --name '<slug>' --target '<target>' \
   --platform '<platform>' --handle '<handle>'
 ```
 
-Use `--workspace <abs-path>` (or set `HX_WORKSPACE`, or `cd` into the folder if
-your shell persists working directory) for every command below. Then:
+Use `--workspace <abs-path>` (or `cd` into the workspace folder if your shell
+persists working directory) for every command below. Then:
 
 ```bash
 hx phase start p00
